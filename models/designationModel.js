@@ -71,6 +71,12 @@ const designationSchema = new mongoose.Schema({
             'viewMyService',
             'updateMyService',
 
+            // ✅ NEW — Ticket Master (separate from Service)
+            'createTicket',
+            'viewTicket',
+            'updateTicket',
+            'deleteTicket',
+
             "viewFeedback",
             "createFeedback",
             "updateFeedback",
@@ -95,7 +101,7 @@ const designationSchema = new mongoose.Schema({
             "createActivityLog",
             "updateActivityLog",
             "deleteActivityLog",
-    
+
             "viewAMC",
             "createAMC",
             "updateAMC",
@@ -111,7 +117,7 @@ const designationSchema = new mongoose.Schema({
             "updateInventory",
             "deleteInventory",
 
-            
+
              'createVendor',
              'updateVendor',
              'deleteVendor',
@@ -140,7 +146,7 @@ const designationSchema = new mongoose.Schema({
              'createDC',
              'viewDC',
              'updateDC',
-             'deleteDC', 
+             'deleteDC',
 
             'createMRF',
             'viewMRF',
