@@ -6,6 +6,7 @@ const TaskSheet = require('../models/taskSheetModel');
 const { bucket } = require('../utils/firebase');
 const { logCreation, logUpdate } = require('../helpers/activityLogHelper');
 const mongoose = require('mongoose');
+const ExcelJS = require('exceljs');
 
 // ─── Helper: Safely extract Company ID ─────────────────────────────
 const getCompanyId = (user) => {
@@ -80,6 +81,42 @@ const PROJECT_POPULATE = {
     populate: { path: 'createdBy', model: 'Employee', select: 'name' }
 };
 
+// ─── Helper: build the account list query ───────────────────────────
+// Shared by getAllAccounts (grid) and exportFollowUpAccounts (Excel),
+// so the Excel file always matches what the grid shows.
+const buildAccountQuery = (companyId, { invoiceStatus, search, followUpDue, excludePaid } = {}) => {
+    const query = { company: companyId };
+
+    if (invoiceStatus && ['Pending', 'Partial', 'Paid', 'Overdue'].includes(invoiceStatus)) {
+        query['accountActions.invoiceStatus'] = invoiceStatus;
+    } else if (excludePaid === 'true' || excludePaid === true) {
+        // ✅ Follow-Up page: filter Paid on the SERVER so every page has
+        // exactly `limit` rows and totalPages / totalRecords are correct.
+        query['accountActions.invoiceStatus'] = { $ne: 'Paid' };
+    }
+
+    if (followUpDue === 'today') {
+        const today    = new Date(); today.setHours(0, 0, 0, 0);
+        const tomorrow = new Date(today); tomorrow.setDate(tomorrow.getDate() + 1);
+        query['accountActions.nextFollowUpDate'] = { $gte: today, $lt: tomorrow };
+    } else if (followUpDue === 'overdue') {
+        const today = new Date(); today.setHours(0, 0, 0, 0);
+        query['accountActions.nextFollowUpDate'] = { $lt: today };
+        query['accountActions.invoiceStatus']    = { $ne: 'Paid' };
+    }
+
+    if (search && String(search).trim() !== '') {
+        const s = String(search).trim();
+        query.$or = [
+            { customerName: { $regex: s, $options: 'i' } },
+            { projectName:  { $regex: s, $options: 'i' } },
+            { poNumber:     { $regex: s, $options: 'i' } }
+        ];
+    }
+
+    return query;
+};
+
 // ───────────────────────────────────────────────────────────────────
 // GET ALL ACCOUNTS
 // ───────────────────────────────────────────────────────────────────
@@ -90,35 +127,8 @@ exports.getAllAccounts = async (req, res) => {
         const limit = Math.min(100, Math.max(1, parseInt(req.query.limit) || 20));
         const skip  = (page - 1) * limit;
 
-        const { invoiceStatus, search, followUpDue, excludePaid } = req.query;
         const companyId = new mongoose.Types.ObjectId(getCompanyId(user));
-        let query = { company: companyId };
-
-        if (invoiceStatus && ['Pending', 'Partial', 'Paid', 'Overdue'].includes(invoiceStatus)) {
-            query['accountActions.invoiceStatus'] = invoiceStatus;
-        } else if (excludePaid === 'true') {
-            // ✅ Follow-Up page: filter Paid on the SERVER so every page has
-            // exactly `limit` rows and totalPages / totalRecords are correct.
-            query['accountActions.invoiceStatus'] = { $ne: 'Paid' };
-        }
-
-        if (followUpDue === 'today') {
-            const today    = new Date(); today.setHours(0, 0, 0, 0);
-            const tomorrow = new Date(today); tomorrow.setDate(tomorrow.getDate() + 1);
-            query['accountActions.nextFollowUpDate'] = { $gte: today, $lt: tomorrow };
-        } else if (followUpDue === 'overdue') {
-            const today = new Date(); today.setHours(0, 0, 0, 0);
-            query['accountActions.nextFollowUpDate'] = { $lt: today };
-            query['accountActions.invoiceStatus']    = { $ne: 'Paid' };
-        }
-
-        if (search && search.trim() !== '') {
-            query.$or = [
-                { customerName: { $regex: search.trim(), $options: 'i' } },
-                { projectName:  { $regex: search.trim(), $options: 'i' } },
-                { poNumber:     { $regex: search.trim(), $options: 'i' } }
-            ];
-        }
+        const query = buildAccountQuery(companyId, req.query);
 
         const [accounts, totalRecords] = await Promise.all([
             AccountMaster.find(query)
@@ -682,3 +692,232 @@ exports.bulkSyncAllProjects = async (req, res) => {
         res.status(500).json({ error: 'Bulk sync failed: ' + error.message });
     }
 };
+// ───────────────────────────────────────────────────────────────────
+// EXPORT FOLLOW-UP ACCOUNTS → EXCEL (download only)
+// GET /api/account/export/follow-up?followUpDue=&search=
+// Same filters as the Follow-Up grid (Paid excluded), but ALL rows, no paging.
+// ───────────────────────────────────────────────────────────────────
+const IST_TZ = 'Asia/Kolkata';
+const IST_OFFSET_MS = 330 * 60 * 1000; // +05:30
+
+// 'YYYY-MM-DD' of a date as seen in India (server may run in UTC)
+const istDayKey = (d) => {
+    if (!d) return null;
+    const dt = new Date(d);
+    if (isNaN(dt)) return null;
+    return dt.toLocaleDateString('en-CA', { timeZone: IST_TZ });
+};
+
+// ExcelJS writes Dates as UTC — shift so Excel shows the IST date/time
+const toExcelDate = (d) => {
+    if (!d) return null;
+    const dt = new Date(d);
+    return isNaN(dt) ? null : new Date(dt.getTime() + IST_OFFSET_MS);
+};
+
+const sumInvoices = (acc) =>
+    (acc.invoiceHistory || []).reduce((s, inv) => s + (inv.totalAmount || 0), 0);
+
+// Mirrors the badges on the Follow-Up grid
+const getFollowUpStatus = (acc, todayKey) => {
+    const next = acc.accountActions?.nextFollowUpDate;
+    if (!next) return 'Not Set';
+    const doneToday = (acc.followUpHistory || []).some(
+        e => istDayKey(e.followUpDate || e.createdAt) === todayKey
+    );
+    if (doneToday) return 'Done Today';
+    const nextKey = istDayKey(next);
+    if (nextKey === todayKey) return 'Due Today';
+    if (nextKey < todayKey)   return 'Overdue';
+    return 'Upcoming';
+};
+
+// Mirrors needsInvoiceFollowUp() on the grid
+const hasNewInvoice = (acc) => {
+    const invoices = acc.invoiceHistory || [];
+    if (invoices.length === 0) return false;
+    const latest  = invoices[invoices.length - 1];
+    const invDate = new Date(latest.createdAt || latest.invoiceDate);
+    const last    = acc.accountActions?.lastFollowUpDate;
+    if (!last) return true;
+    return invDate > new Date(last);
+};
+
+const formatContacts = (entry) => {
+    let list = (entry.contacts || []).filter(c => c.contactPerson || c.contactEmail || c.contactPhone);
+    if (list.length === 0 && entry.contactPerson) list = [{ contactPerson: entry.contactPerson }];
+    return list
+        .map(c => [c.contactPerson, c.contactPhone, c.contactEmail].filter(Boolean).join(' / '))
+        .join('\n');
+};
+
+const HEADER_FILL   = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF212529' } };
+const HEADER_FONT   = { bold: true, color: { argb: 'FFFFFFFF' } };
+const DUE_FILL      = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFF3CD' } }; // yellow
+const OVERDUE_FILL  = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF8D7DA' } }; // red
+const NEWINV_FILL   = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFCFF4FC' } }; // blue
+const TOTAL_FILL    = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE9ECEF' } };
+const INR_FMT       = '"₹"#,##,##0.00';
+const DATE_FMT      = 'dd-mmm-yyyy';
+
+const styleHeader = (sheet) => {
+    const header = sheet.getRow(1);
+    header.font = HEADER_FONT;
+    header.fill = HEADER_FILL;
+    header.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
+    header.height = 22;
+    sheet.views = [{ state: 'frozen', ySplit: 1 }];
+    sheet.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: sheet.columnCount } };
+};
+
+const buildFollowUpWorkbook = (accounts, todayKey) => {
+    const wb = new ExcelJS.Workbook();
+    wb.creator = 'ProClient360';
+    wb.created = new Date();
+
+    // ── Sheet 1: one row per account ──
+    const ws = wb.addWorksheet('Follow-Up Accounts');
+    ws.columns = [
+        { header: 'Sr. No',              key: 'sr',            width: 7  },
+        { header: 'Customer Name',       key: 'customer',      width: 34 },
+        { header: 'Project Name',        key: 'project',       width: 34 },
+        { header: 'PO Number',           key: 'po',            width: 26 },
+        { header: 'Created By',          key: 'createdBy',     width: 20 },
+        { header: 'PO Value',            key: 'poValue',       width: 16, style: { numFmt: INR_FMT } },
+        { header: 'Invoiced',            key: 'invoiced',      width: 16, style: { numFmt: INR_FMT } },
+        { header: 'Received',            key: 'received',      width: 16, style: { numFmt: INR_FMT } },
+        { header: 'Outstanding',         key: 'outstanding',   width: 16, style: { numFmt: INR_FMT } },
+        { header: 'Invoice Status',      key: 'invStatus',     width: 14 },
+        { header: 'No. of Invoices',     key: 'invCount',      width: 10 },
+        { header: 'New Invoice Pending', key: 'newInvoice',    width: 12 },
+        { header: 'Last Follow-Up',      key: 'lastFU',        width: 14, style: { numFmt: DATE_FMT } },
+        { header: 'Next Follow-Up',      key: 'nextFU',        width: 14, style: { numFmt: DATE_FMT } },
+        { header: 'Follow-Up Status',    key: 'fuStatus',      width: 14 },
+        { header: 'No. of Follow-Ups',   key: 'fuCount',       width: 10 },
+        { header: 'Last Contact(s)',     key: 'lastContacts',  width: 32 },
+        { header: 'Last Remark',         key: 'lastRemark',    width: 50 },
+        { header: 'Payment Remark',      key: 'payRemark',     width: 40 },
+    ];
+    styleHeader(ws);
+
+    let totPO = 0, totInv = 0, totRec = 0, totOut = 0;
+
+    accounts.forEach((acc, i) => {
+        const aa       = acc.accountActions || {};
+        const history  = acc.followUpHistory || [];
+        const lastEntry = history.length ? history[history.length - 1] : null;
+        const invoiced = sumInvoices(acc);
+        const fuStatus = getFollowUpStatus(acc, todayKey);
+        const newInv   = hasNewInvoice(acc);
+
+        totPO  += acc.basicAmount || 0;
+        totInv += invoiced;
+        totRec += aa.receivedAmount || 0;
+        totOut += aa.pendingAmount || 0;
+
+        const row = ws.addRow({
+            sr:           i + 1,
+            customer:     acc.customerName || 'N/A',
+            project:      acc.projectName  || 'N/A',
+            po:           acc.poNumber     || 'N/A',
+            createdBy:    acc.projectId?.createdBy?.name || 'N/A',
+            poValue:      acc.basicAmount || 0,
+            invoiced,
+            received:     aa.receivedAmount || 0,
+            outstanding:  aa.pendingAmount  || 0,
+            invStatus:    aa.invoiceStatus  || 'N/A',
+            invCount:     (acc.invoiceHistory || []).length,
+            newInvoice:   newInv ? 'Yes' : 'No',
+            lastFU:       toExcelDate(aa.lastFollowUpDate),
+            nextFU:       toExcelDate(aa.nextFollowUpDate),
+            fuStatus,
+            fuCount:      history.length,
+            lastContacts: lastEntry ? formatContacts(lastEntry) : '',
+            lastRemark:   lastEntry?.remark || '',
+            payRemark:    aa.customerPaymentRemark || '',
+        });
+        row.alignment = { vertical: 'top', wrapText: true };
+
+        // same colour logic as the grid rows
+        if (fuStatus === 'Due Today')    row.fill = DUE_FILL;
+        else if (fuStatus === 'Overdue') row.fill = OVERDUE_FILL;
+        else if (newInv)                 row.fill = NEWINV_FILL;
+    });
+
+    // totals row
+    if (accounts.length > 0) {
+        const total = ws.addRow({
+            customer: `TOTAL (${accounts.length} accounts)`,
+            poValue: totPO, invoiced: totInv, received: totRec, outstanding: totOut,
+        });
+        total.font = { bold: true };
+        total.fill = TOTAL_FILL;
+    }
+
+    // ── Sheet 2: full follow-up history (one row per follow-up) ──
+    const hs = wb.addWorksheet('Follow-Up History');
+    hs.columns = [
+        { header: 'Customer Name',  key: 'customer', width: 34 },
+        { header: 'Project Name',   key: 'project',  width: 34 },
+        { header: 'PO Number',      key: 'po',       width: 26 },
+        { header: 'Follow-Up Date', key: 'date',     width: 14, style: { numFmt: DATE_FMT } },
+        { header: 'Next Follow-Up', key: 'next',     width: 14, style: { numFmt: DATE_FMT } },
+        { header: 'Contacts',       key: 'contacts', width: 36 },
+        { header: 'Remark',         key: 'remark',   width: 70 },
+    ];
+    styleHeader(hs);
+
+    accounts.forEach(acc => {
+        [...(acc.followUpHistory || [])].reverse().forEach(f => {
+            const r = hs.addRow({
+                customer: acc.customerName || 'N/A',
+                project:  acc.projectName  || 'N/A',
+                po:       acc.poNumber     || 'N/A',
+                date:     toExcelDate(f.followUpDate || f.createdAt),
+                next:     toExcelDate(f.nextFollowUpDate),
+                contacts: formatContacts(f),
+                remark:   f.remark || '',
+            });
+            r.alignment = { vertical: 'top', wrapText: true };
+        });
+    });
+
+    return wb;
+};
+
+exports.exportFollowUpAccounts = async (req, res) => {
+    try {
+        const companyId = new mongoose.Types.ObjectId(getCompanyId(req.user));
+        const { followUpDue, search } = req.query;
+
+        // Follow-Up page always hides Paid accounts
+        const query = buildAccountQuery(companyId, { followUpDue, search, excludePaid: true });
+
+        const accounts = await AccountMaster.find(query)
+            .select('-accountActions.invoicePdfs -invoiceHistory.invoicePdfs')
+            .sort({ updatedAt: -1, createdAt: -1, _id: -1 }) // same order as the grid
+            .populate(PROJECT_POPULATE)
+            .lean();
+
+        const todayKey = istDayKey(new Date());
+        const wb = buildFollowUpWorkbook(accounts, todayKey);
+
+        const suffix   = followUpDue === 'today' ? '_DueToday' : followUpDue === 'overdue' ? '_Overdue' : '';
+        const fileName = `Account_FollowUp${suffix}_${todayKey}.xlsx`;
+
+        res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+        res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+        await wb.xlsx.write(res);
+        res.end();
+    } catch (error) {
+        console.error('Error in exportFollowUpAccounts:', error);
+        if (!res.headersSent) {
+            res.status(500).json({ success: false, error: 'Error exporting follow-ups: ' + error.message });
+        } else {
+            res.end();
+        }
+    }
+};
+
+// exported for testing
+exports._buildFollowUpWorkbook = buildFollowUpWorkbook;

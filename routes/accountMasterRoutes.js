@@ -3,9 +3,9 @@ const router = express.Router();
 
 const accountMasterController = require('../controllers/accountMasterController');
 
-const { 
-    permissionMiddleware, 
-    isLoggedIn 
+const {
+    permissionMiddleware,
+    isLoggedIn
 } = require('../middlewares/auth');
 
 
@@ -33,6 +33,13 @@ router.get('/stats',
 router.get('/alerts',
     permissionMiddleware(['viewAccountMaster']),
     accountMasterController.getFollowUpAlerts
+);
+
+// ✅ NEW — Export Follow-Up accounts to Excel (download only)
+
+router.get('/export/follow-up',
+    permissionMiddleware(['viewAccountMaster']),
+    accountMasterController.exportFollowUpAccounts
 );
 
 // Get Single Account By Project ID
