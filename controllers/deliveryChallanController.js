@@ -2,6 +2,21 @@ const DeliveryChallan = require("../models/deliveryChallanModel");
 const Product = require("../models/productModel");
 const Customer = require("../models/customerModel"); // ⚠️ check this path/filename matches your project
 
+// ─── Helper: clean customer fields (manual name only for returnable chalan) ──
+const normalizeCustomerFields = (data) => {
+  const isManual = data.isManualCustomer === true && data.choice === 'returnable chalan';
+  data.isManualCustomer = isManual;
+  if (isManual) {
+    data.customer = undefined;
+    data.manualCustomerName = (data.manualCustomerName || '').trim();
+    data.recipientType = data.recipientType || 'Employee';
+  } else {
+    data.manualCustomerName = undefined;
+    data.recipientType = undefined;
+  }
+  return data;
+};
+
 // ─── Helper: deduct stock for an array of items ───────────────────────────────
 const adjustProductStock = async (items, deductSign = -1) => {
   for (const item of items) {
@@ -82,6 +97,7 @@ exports.showAll = async (req, res) => {
           { poNumber: { $regex: searchRegex } },
           { choice: { $regex: searchRegex } },
           { customer: { $in: matchingCustomerIds } }, // ── NEW: search by customer name ──
+          { manualCustomerName: { $regex: searchRegex } }, // ── NEW: search manual customer / employee name ──
         ],
       };
     } else {
@@ -130,7 +146,7 @@ exports.showAll = async (req, res) => {
 exports.createDeliveryChallan = async (req, res) => {
   try {
     const user = req.user;
-    const dcData = req.body;
+    const dcData = normalizeCustomerFields({ ...req.body });
 
     const newDC = new DeliveryChallan({
       ...dcData,
@@ -190,22 +206,30 @@ exports.deleteDeliveryChallan = async (req, res) => {
 exports.updateDeliveryChallan = async (req, res) => {
   try {
     const { id } = req.params;
-    const updatedData = req.body;
+    const updatedData = normalizeCustomerFields({ ...req.body });
+
+    // never overwrite these from the client
+    delete updatedData._id;
+    delete updatedData.company;
+    delete updatedData.createdBy;
 
     const existingDC = await DeliveryChallan.findById(id);
     if (!existingDC) {
       return res.status(404).json({ success: false, error: "Delivery challan not found" });
     }
 
-    if (existingDC.items && existingDC.items.length > 0) {
-      await adjustProductStock(existingDC.items, +1);
+    // keep a copy of old items before applying changes
+    const oldItems = (existingDC.items || []).map(i => (i.toObject ? i.toObject() : i));
+
+    // ── Apply changes on the document & validate first (so stock isn't touched if invalid) ──
+    existingDC.set(updatedData);
+    await existingDC.validate();
+
+    if (oldItems.length > 0) {
+      await adjustProductStock(oldItems, +1);
     }
 
-    const updatedDC = await DeliveryChallan.findByIdAndUpdate(
-      id,
-      updatedData,
-      { new: true, runValidators: true }
-    );
+    const updatedDC = await existingDC.save();
 
     if (updatedData.items && updatedData.items.length > 0) {
       await adjustProductStock(updatedData.items, -1);
@@ -218,6 +242,9 @@ exports.updateDeliveryChallan = async (req, res) => {
     });
   } catch (error) {
     console.error(error);
+    if (error.name === "ValidationError") {
+      return res.status(400).json({ success: false, error: error.message });
+    }
     res.status(500).json({
       success: false,
       error: "Error updating delivery challan: " + error.message,

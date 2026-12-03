@@ -67,7 +67,38 @@ const deliveryChallanSchema = new mongoose.Schema({
   customer: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'Customer',
-    required: [true, 'Customer is required'],
+    // ── Customer is required only when name is NOT entered manually ──
+    required: [
+      function () { return !this.isManualCustomer; },
+      'Customer is required',
+    ],
+  },
+  // ── NEW: Manual customer / employee name (only for "returnable chalan") ──
+  isManualCustomer: {
+    type: Boolean,
+    default: false,
+    validate: {
+      validator: function (v) {
+        return !v || this.choice === 'returnable chalan';
+      },
+      message: 'Manual customer / employee name is allowed only for returnable chalan',
+    },
+  },
+  recipientType: {
+    type: String,
+    enum: {
+      values: ['Employee', 'Customer', 'Other'],
+      message: 'Recipient type must be Employee, Customer or Other',
+    },
+  },
+  manualCustomerName: {
+    type: String,
+    trim: true,
+    maxlength: [200, 'Name cannot exceed 200 characters'],
+    required: [
+      function () { return this.isManualCustomer === true; },
+      'Customer / Employee name is required',
+    ],
   },
   dcDate: {
     type: Date,
