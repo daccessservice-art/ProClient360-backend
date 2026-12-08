@@ -10,8 +10,8 @@ const Customer = require("../models/customerModel");
 const AccountMaster = require("../models/accountMasterModel"); // ✅ NEW: sync PO Value to Account Master
 const {bucket} = require('../utils/firebase');
 const { logCreation, logUpdate, logDeletion } = require('../helpers/activityLogHelper');
-// ✅ NEW: new project mail — mail to management when a new project is created
-const { sendNewProjectMail } = require('../mailsService/newProjectMail');
+// ✅ NOTE: instant new-project mail removed. Now one daily 7 PM digest is sent
+// from mailsService/dailyProjectReport.js
 
 // ─── ✅ NEW: Project approval helpers ─────────────────────────────────────────
 // Only this designation can approve / reject projects.
@@ -327,11 +327,9 @@ exports.create = async (req, res) => {
     const savedProject = await newProject.save();
     await logCreation(savedProject, user, req, 'Project');
 
-    // ✅ NEW: new project mail — sent in the background to management
-    // (does not slow down or break project creation if the mail fails)
-    sendNewProjectMail(savedProject._id).catch(err =>
-      console.error('[create] New project mail failed:', err.message)
-    );
+    // ✅ NOTE: no instant mail here anymore.
+    // All projects added today are sent in ONE mail daily at 7 PM IST
+    // (mailsService/dailyProjectReport.js)
 
     res.status(201).json({
       success: true,

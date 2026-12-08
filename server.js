@@ -17,6 +17,9 @@ const { initializeDailySalesManagerReportScheduler } = require('./mailsService/d
 // ✅ Weekly Work Report (IT / AI / Design) every Friday 6:30 PM IST
 const { initializeWeeklyWorkReportScheduler, sendWeeklyWorkReport } = require('./mailsService/weeklyWorkReport');
 
+// ✅ NEW: Daily Project Report (7 PM IST) — all projects added today
+const { initializeDailyProjectReportScheduler, sendDailyProjectReport } = require('./mailsService/dailyProjectReport');
+
 // ✅ NEW: External ticket sync
 const { syncExternalTickets } = require('./services/externalTicketSync');
 
@@ -179,6 +182,18 @@ const startServer = async () => {
     if (process.env.WEEKLY_REPORT_TEST_ON_START === 'true') {
       console.log('🧪 WEEKLY_REPORT_TEST_ON_START=true — sending weekly report now (test)...');
       sendWeeklyWorkReport(true).catch(err => console.error('Weekly report test failed:', err.message));
+    }
+
+    // ✅ NEW: Daily Project Report (7:00 PM IST)
+    console.log('Initializing daily project report scheduler...');
+    initializeDailyProjectReportScheduler();
+
+    // ✅ one-time TEST send on server start.
+    // Set PROJECT_REPORT_TEST_ON_START=true in .env, restart once, check mails,
+    // then REMOVE it (otherwise every restart sends the report again).
+    if (process.env.PROJECT_REPORT_TEST_ON_START === 'true') {
+      console.log('🧪 PROJECT_REPORT_TEST_ON_START=true — sending project report now (test)...');
+      sendDailyProjectReport().catch(err => console.error('Project report test failed:', err.message));
     }
     
     console.log('Initializing auto-mark stale leads scheduler...');
