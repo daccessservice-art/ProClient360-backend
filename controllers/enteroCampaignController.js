@@ -107,9 +107,9 @@ exports.updateTemplate = async (req, res) => {
 
     const bodyChanged = bodyText !== undefined && bodyText !== template.bodyText;
     const buttonsChanged = buttons !== undefined && JSON.stringify(buttons) !== JSON.stringify(template.buttons.map(b => ({ text: b.text })));
-    // RE-ADDED (Step 2) — the first image is part of the template itself
-    // once it has a headerHandle, so changing it is a genuine
-    // Meta-reviewable change, unlike every other image (session-only).
+    // The first image is part of the template itself once it has a
+    // headerHandle, so changing it is a genuine Meta-reviewable change,
+    // unlike every other image (session-only).
     const oldHeaderHandle = template.images?.[0]?.headerHandle || null;
     const newHeaderHandle = images !== undefined ? (images?.[0]?.headerHandle || null) : oldHeaderHandle;
     const headerImageChanged = newHeaderHandle !== oldHeaderHandle;
@@ -149,22 +149,13 @@ exports.deleteTemplate = async (req, res) => {
 // POST /api/campaigns/templates/upload-image
 // multipart/form-data, field name "image". Returns a mediaId to attach
 // to a template's images array.
-//
-// REVERTED: the Resumable Upload step (for attaching an image directly
-// to the template as its header) was causing upload failures and has
-// never been confirmed working against Pinnacle's live server. Removed
-// to restore the simple, proven upload path. The "image shows early"
-// requirement is still met via the immediate-send-after-template
-// fallback in sendCampaign, which uses this same, already-working
-// mediaId — no header/Resumable Upload needed for that to work.
 exports.uploadTemplateImage = async (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ success: false, error: 'No image file uploaded.' });
 
     const mediaId = await wa.uploadMedia(req.file.buffer, req.file.mimetype, req.file.originalname);
 
-    // RE-ADDED (Step 2 of careful rebuild) — the Resumable Upload
-    // mechanism was confirmed working in isolation via
+    // The Resumable Upload mechanism was confirmed working in isolation via
     // scripts/testHeaderHandleUpload.js before re-integrating this.
     let headerHandle = null;
     let headerHandleError = null;
@@ -189,14 +180,9 @@ exports.submitTemplate = async (req, res) => {
     const template = await CampaignTemplate.findOne({ _id: req.params.id, company: companyId });
     if (!template) return res.status(404).json({ success: false, error: 'Template not found.' });
 
-    // FIXED: previously this ALWAYS called Meta, even when the template
-    // was already APPROVED and only images/questions had been added —
-    // neither of which Meta reviews at all. Re-submitting identical
-    // body/buttons content that's already approved is pointless and was
-    // triggering an "Invalid parameter" rejection. Since createTemplate/
-    // updateTemplate already reset status back to DRAFT whenever body or
-    // buttons genuinely change, an APPROVED status here means nothing
-    // Meta-relevant changed — skip the call entirely.
+    // If already APPROVED, nothing Meta-relevant changed (createTemplate/
+    // updateTemplate reset status to DRAFT whenever body or buttons change),
+    // so skip the Meta call entirely.
     if (template.status === 'APPROVED') {
       return res.status(200).json({
         success: true,
@@ -276,13 +262,9 @@ exports.sendCampaign = async (req, res) => {
         continue;
       }
 
-      // RE-ADDED (Step 2, careful rebuild) — if this template's first
-      // image has a headerHandle (successfully submitted+approved with
-      // Meta), it MUST be passed here — WhatsApp requires the actual
-      // image for any approved header-image template and REJECTS the
-      // send entirely without it. Omitting this exact parameter was the
-      // regression bug from the earlier attempt today — re-verifying
-      // it's present this time.
+      // If this template's first image has a headerHandle (approved with
+      // Meta), it MUST be passed here — WhatsApp requires the actual image
+      // for any approved header-image template and REJECTS the send without it.
       const headerImageMediaId = template.images?.[0]?.headerHandle ? template.images[0].mediaId : undefined;
       const result = await wa.sendTemplateMessage(customer.phoneNumber1, template.metaTemplateName, template.language, headerImageMediaId);
 
@@ -291,12 +273,8 @@ exports.sendCampaign = async (req, res) => {
         sentCount++;
 
         // If the first image IS the template's header image, it was
-        // ALREADY shown as part of the send above — never attempt to
-        // send it again as a separate message (avoids duplication).
-        // Only attempt the immediate-send fallback when there's no
-        // header image, so a customer with an open session window still
-        // sees it right away even before the header-image route is
-        // fully approved for this template.
+        // ALREADY shown as part of the send above — never send it again.
+        // Only attempt the immediate-send fallback when there's no header image.
         let firstImageAlreadySent = !!headerImageMediaId;
         if (!firstImageAlreadySent && template.images && template.images.length > 0) {
           const firstImg = template.images[0];
@@ -311,30 +289,14 @@ exports.sendCampaign = async (req, res) => {
           console.log(`[Entero Campaign] First image was shown as the template's own header image for ${customer.phoneNumber1} — no separate send needed.`);
         }
 
-        // FIXED: previously used $setOnInsert, which only applied when NO
-        // session existed yet for this customer+template. If this customer
-        // was ever sent this same product before (even in an old test),
-        // clicking "Send Campaign" again silently did nothing to their
-        // existing session — it could already be COMPLETED or mid-way
-        // through questions, meaning images and Question 1 would never
-        // fire again for them. Every send now genuinely restarts the
-        // conversation from scratch for that customer, as the person
-        // clicking "Send" would reasonably expect.
-        // FIXED: previously only created a session when the template had
-        // QUESTIONS — meaning an image-only template (no questions) never
-        // got a session at all, so advanceSession would never find
-        // anything to act on and images would silently never send.
+        // Every send restarts the conversation from scratch for that customer.
+        // A session is created for templates with images OR questions.
         const hasImages = template.images && template.images.length > 0;
         const hasQuestions = template.questions && template.questions.length > 0;
         if (hasImages || hasQuestions) {
-          // NEW — retire any other unfinished session for this SAME phone
-          // number, from a DIFFERENT template (e.g. leftover from earlier
-          // testing of a different product that was never completed).
-          // Without this, a customer with several old, never-finished
-          // conversations could have the wrong one picked up when they
-          // reply — this guarantees only ONE session is ever "active" for
-          // a given phone number at a time, so replies always continue
-          // the conversation that was JUST sent, not an unrelated old one.
+          // Retire any other unfinished session for this SAME phone number
+          // from a DIFFERENT template, so only ONE session is ever "active"
+          // for a given phone number at a time.
           await CampaignSession.updateMany(
             {
               company: companyId,
@@ -409,15 +371,23 @@ exports.listCampaignLogs = async (req, res) => {
 
 // ── Replies (raw inbound messages, text or button/list taps) ─────
 
-// GET /api/campaigns/replies
-// GET /api/campaigns/replies?customerId=<id>
+// ✅ CHANGED
+// GET /api/entero-campaigns/replies
+// GET /api/entero-campaigns/replies?customerId=<id>
+// GET /api/entero-campaigns/replies?phone=<number>   (for Unknown customers)
 exports.listReplies = async (req, res) => {
   try {
     const companyId = ENTERO_COMPANY_ID;
-    const { customerId } = req.query;
+    const { customerId, phone } = req.query;
 
     const query = { company: companyId };
-    if (customerId) query.customer = customerId;
+    if (customerId) {
+      query.customer = customerId;
+    } else if (phone) {
+      // match on last 10 digits so "91XXXXXXXXXX" and "XXXXXXXXXX" both work
+      const last10 = String(phone).replace(/\D/g, '').slice(-10);
+      if (last10) query.phone = { $regex: `${last10}$` };
+    }
 
     const replies = await CampaignReply.find(query)
       .populate('customer', 'custName phoneNumber1')
@@ -431,10 +401,9 @@ exports.listReplies = async (req, res) => {
 };
 
 // GET /api/campaigns/replies/customers?page=&limit=
-// NEW — inbox-style view: one row per customer (grouped), showing their
-// most recent message, a total reply count, and whether their last
-// message was a typed reply or a tapped button. Paginated so this stays
-// fast and readable even with hundreds of replies across many customers.
+// Inbox-style view: one row per customer (grouped), showing their most
+// recent message, a total reply count, and whether their last message
+// was a typed reply or a tapped button. Paginated, with name search.
 exports.listReplyCustomers = async (req, res) => {
   try {
     const companyId = ENTERO_COMPANY_ID;
@@ -450,10 +419,8 @@ exports.listReplyCustomers = async (req, res) => {
 
     const matchStage = { company: companyObjectId };
 
-    // NEW — search by customer name. Resolves matching Customer _ids first,
-    // then restricts the aggregation to only those — this way search works
-    // correctly across the whole dataset, not just whatever page happens
-    // to already be loaded.
+    // Search by customer name. Resolves matching Customer _ids first,
+    // then restricts the aggregation to only those.
     if (search) {
       const matchingCustomers = await Customer.find({
         company: companyId,
@@ -528,17 +495,22 @@ exports.listReplyCustomers = async (req, res) => {
 
 // ── Sessions (structured Q&A answers) ─────────────────────────────
 
-// GET /api/campaigns/sessions
-// GET /api/campaigns/sessions?customerId=<id>
-// This is the NEW structured view — the actual filled-in answers from
-// the tap-through questionnaire, as opposed to raw free-text replies.
+// ✅ CHANGED
+// GET /api/entero-campaigns/sessions
+// GET /api/entero-campaigns/sessions?customerId=<id>
+// GET /api/entero-campaigns/sessions?phone=<number>   (for Unknown customers)
 exports.listSessions = async (req, res) => {
   try {
     const companyId = ENTERO_COMPANY_ID;
-    const { customerId } = req.query;
+    const { customerId, phone } = req.query;
 
     const query = { company: companyId };
-    if (customerId) query.customer = customerId;
+    if (customerId) {
+      query.customer = customerId;
+    } else if (phone) {
+      const last10 = String(phone).replace(/\D/g, '').slice(-10);
+      if (last10) query.phone = { $regex: `${last10}$` };
+    }
 
     const sessions = await CampaignSession.find(query)
       .populate('customer', 'custName phoneNumber1')
@@ -566,28 +538,16 @@ function last10Digits(phone) {
  */
 async function advanceSession(phone, listReplyId, listReplyTitle) {
   console.log(`[Entero Session] ###Q_DEBUG### advanceSession() called for phone=${phone}, listReplyId=${listReplyId}`);
-  // NOTE: intentionally NOT filtering by company here. sendCampaign()
-  // creates the session using the logged-in user's real company ID, but
-  // this webhook only has ENTERO_COMPANY_ID — if
-  // those two values aren't byte-for-byte identical, filtering by
-  // company here would silently find nothing and Question 1 would never
-  // fire, no matter how many times the customer replies. Since one WABA
-  // phone number webhook effectively belongs to one company in this
-  // architecture anyway, matching on phone + status is safe and removes
-  // that fragile dependency entirely.
-  // FIXED: previously this searched PENDING and IN_PROGRESS together and
-  // just took whichever was most recently touched. If a customer has been
-  // sent multiple different products (common during testing — same test
-  // number, many campaigns), that could pick a brand-new PENDING session
-  // from an unrelated campaign instead of the conversation the customer
-  // is actually mid-way through, silently losing their answer. An
-  // IN_PROGRESS session — an active back-and-forth already happening —
-  // always takes priority; only fall back to PENDING (starting fresh)
-  // if nothing is currently in progress.
-  // FIXED (Entero) — WhatsApp sends the reply's number as "91XXXXXXXXXX",
-  // but sessions are saved with the number exactly as stored in Customer
-  // Master / the uploaded file (often just "XXXXXXXXXX"). Match on the
-  // last 10 digits so the questionnaire starts no matter which format.
+  // Intentionally NOT filtering by company here: matching on phone + status
+  // is safe (one WABA number belongs to one company) and removes a fragile
+  // dependency on the company ID being byte-for-byte identical.
+  //
+  // An IN_PROGRESS session always takes priority; only fall back to
+  // PENDING (starting fresh) if nothing is currently in progress.
+  //
+  // WhatsApp sends the reply's number as "91XXXXXXXXXX", but sessions are
+  // saved as stored in Customer Master / the uploaded file (often just
+  // "XXXXXXXXXX"). Match on the last 10 digits so it works either way.
   const last10 = String(phone || '').replace(/\D/g, '').slice(-10);
   if (!last10) return;
   const phoneMatch = { $regex: `${last10}$` };
@@ -609,20 +569,12 @@ async function advanceSession(phone, listReplyId, listReplyTitle) {
 
   const questions = session.template.questions || [];
 
-  // FIXED: images used to be completely blocked whenever a template had
-  // zero questions, because the old code returned early BEFORE reaching
-  // the image-sending block below. Images must send on their own,
-  // independent of whether any questions exist — moved this check to
-  // happen only for the question-advancing logic further down, not here.
-
-  // NEW — first time this session becomes active (still PENDING, about to
+  // First time this session becomes active (still PENDING, about to
   // start), send any EXTRA images before Question 1. Session-only
   // content — never affects Meta approval status.
   //
-  // IMPORTANT: if the first image was already sent immediately after the
-  // template (session.firstImageAlreadySent), sending it again here
-  // would duplicate it. Only images AFTER the first one — or the first
-  // one too, if the immediate send didn't happen — are sent here.
+  // If the first image was already sent immediately after the template
+  // (session.firstImageAlreadySent), sending it again would duplicate it.
   const isStarting = session.status === 'PENDING';
   if (isStarting) {
     const allImages = session.template.images || [];
@@ -642,9 +594,8 @@ async function advanceSession(phone, listReplyId, listReplyTitle) {
     }
   }
 
-  // Only questions need at least one to proceed — images above already
-  // sent regardless. If there are no questions, mark the session done
-  // right after the images (if any) go out.
+  // If there are no questions, mark the session done right after the
+  // images (if any) go out.
   if (questions.length === 0) {
     if (isStarting) {
       session.status = 'COMPLETED';
@@ -750,7 +701,7 @@ exports.receiveWhatsAppReply = async (req, res) => {
         }).limit(1);
         const customer = customers[0] || null;
 
-        // Always log the raw event, same as before.
+        // Always log the raw event.
         await CampaignReply.create({
           company: companyId,
           customer: customer ? customer._id : null,
@@ -760,7 +711,7 @@ exports.receiveWhatsAppReply = async (req, res) => {
           isButtonClick,
         });
 
-        // NEW — drive the question flow forward.
+        // Drive the question flow forward.
         try {
           await advanceSession(from, listReplyId, listReplyTitle);
         } catch (sessErr) {
@@ -784,7 +735,7 @@ exports.receiveWhatsAppReply = async (req, res) => {
   }
 };
 
-// ── NEW ADDITIONS BELOW — fully additive, does not modify anything above ──
+// ── ADDITIONS ──
 
 // GET /api/campaigns/customers-by-product?product=<search text>
 // Finds customers who have at least one Lead with a matching product
@@ -819,10 +770,6 @@ exports.searchCustomersByProduct = async (req, res) => {
   }
 };
 
-// POST /api/campaigns/parse-recipient-file  (multipart, field "file")
-// Parses an uploaded CSV/Excel of phone numbers (+ optional names) —
-// returns the parsed list for the user to review/select before sending.
-// Requires: npm install xlsx
 // POST /api/campaigns/parse-recipient-file  (multipart, field "file")
 // Parses an uploaded CSV/Excel of phone numbers (+ optional names) —
 // returns the parsed list for the user to review/select before sending.
@@ -867,8 +814,8 @@ exports.parseUploadedRecipientFile = async (req, res) => {
     }
 
     // Accepts flexible column headers: any column containing "phone" or
-    // "mobile" (case-insensitive) is treated as the phone number; any
-    // column containing "name" is treated as the recipient's name.
+    // "mobile" (case-insensitive) is the phone number; any column
+    // containing "name" is the recipient's name.
     const recipients = rows
       .map((row) => {
         const phoneKey = Object.keys(row).find((k) => /phone|mobile/i.test(k));
@@ -893,8 +840,7 @@ exports.parseUploadedRecipientFile = async (req, res) => {
 // Body: { templateId, recipients: [{ name, phone }] }
 // Sends a campaign directly to raw phone numbers from an uploaded file —
 // these do NOT need to exist in Customer Master. Mirrors sendCampaign's
-// logic exactly (image, session, retiring old sessions) but with
-// customerId left null throughout, since there's no Customer record.
+// logic (image, session, retiring old sessions) with customerId null.
 exports.sendCampaignToNumbers = async (req, res) => {
   try {
     const companyId = ENTERO_COMPANY_ID;
@@ -927,9 +873,8 @@ exports.sendCampaignToNumbers = async (req, res) => {
         continue;
       }
 
-      // FIXED — this was missing here, though already correct in
-      // sendCampaign. Same reasoning: an approved header-image template
-      // requires this parameter on every send or WhatsApp rejects it.
+      // An approved header-image template requires this parameter on
+      // every send or WhatsApp rejects it.
       const headerImageMediaId = template.images?.[0]?.headerHandle ? template.images[0].mediaId : undefined;
       const result = await wa.sendTemplateMessage(phone, template.metaTemplateName, template.language, headerImageMediaId);
 
@@ -966,9 +911,7 @@ exports.sendCampaignToNumbers = async (req, res) => {
             { upsert: true, new: true }
           );
 
-          // Same "retire old unrelated sessions" behavior as sendCampaign,
-          // so this stays consistent whether sent from Customer Master or
-          // an uploaded file.
+          // Same "retire old unrelated sessions" behavior as sendCampaign.
           await CampaignSession.updateMany(
             {
               company: companyId,
@@ -1007,6 +950,7 @@ exports.sendCampaignToNumbers = async (req, res) => {
     res.status(500).json({ success: false, error: `Campaign failed: ${err.message}` });
   }
 };
+
 // ── ENTERO ONLY — Entero's own Customer Master list for the Send popup ──
 // GET /api/entero-campaigns/customers?page=&limit=&search=
 // Always returns ENTERO's customers, whoever is logged in, so the Send
