@@ -236,6 +236,14 @@ exports.create = async (req, res) => {
       return res.status(400).json({ success: false, error: "Address Required..." });
     }
 
+    // PM_FIX: name and pincode validation
+    if (!/[A-Za-z]/.test(name || "")) {
+      return res.status(400).json({ success: false, error: "Product name cannot be only numbers or symbols" });
+    }
+    if (!/^[1-9]\d{5}$/.test(String(Address.pincode || ""))) {
+      return res.status(400).json({ success: false, error: "Please enter a valid 6-digit pincode" });
+    }
+
     // ─── NEW: Retention Validation (Max 10%) ───
     if (Number(retention) > 10) {
         return res.status(400).json({ success: false, error: "Retention cannot be more than 10%." });
@@ -474,6 +482,16 @@ exports.updateProject = async (req, res) => {
     const originalData = await Project.findById(id);
     if (!originalData) {
       return res.status(404).json({ success: false, error: "Project not found" });
+    }
+
+    // PM_FIX: validate only changed name / pincode
+    if (name !== undefined && name !== originalData.name && !/[A-Za-z]/.test(name)) {
+      return res.status(400).json({ success: false, error: "Product name cannot be only numbers or symbols" });
+    }
+    if (Address !== undefined &&
+        String(Address.pincode || "") !== String(originalData.Address?.pincode || "") &&
+        !/^[1-9]\d{5}$/.test(String(Address.pincode || ""))) {
+      return res.status(400).json({ success: false, error: "Please enter a valid 6-digit pincode" });
     }
 
     const serializeAddress = (addr) => {

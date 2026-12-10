@@ -4,9 +4,15 @@ const designationSchema = new mongoose.Schema({
     name: {
         type: String,
         required: [true, 'Designation name is required'],
-        unique: [true, 'A designation with this name already exists'],
         maxlength: [50, 'Designation name cannot exceed 50 characters'],
         trim: true,
+        validate: {
+            // Allows letters, numbers & special characters — but NOT only numbers
+            validator: function (value) {
+                return !/^[0-9\s]+$/.test(value);
+            },
+            message: 'Designation name cannot contain only numbers',
+        },
     },
     company: {
         type: mongoose.Schema.Types.ObjectId,
@@ -117,36 +123,35 @@ const designationSchema = new mongoose.Schema({
             "updateInventory",
             "deleteInventory",
 
+            'createVendor',
+            'updateVendor',
+            'deleteVendor',
+            'viewVendor',
 
-             'createVendor',
-             'updateVendor',
-             'deleteVendor',
-             'viewVendor',
+            "viewProduct",
+            "createProduct",
+            "updateProduct",
+            "deleteProduct",
 
-             "viewProduct",
-             "createProduct",
-             "updateProduct",
-             "deleteProduct",
+            'createPurchaseOrder',
+            'viewPurchaseOrder',
+            'updatePurchaseOrder',
+            'deletePurchaseOrder',
 
-             'createPurchaseOrder',
-             'viewPurchaseOrder',
-             'updatePurchaseOrder',
-             'deletePurchaseOrder',
+            'createGRN',
+            'viewGRN',
+            'updateGRN',
+            'deleteGRN',
 
-             'createGRN',
-             'viewGRN',
-             'updateGRN',
-             'deleteGRN',
+            'createQC',
+            'viewQC',
+            'updateQC',
+            'deleteQC',
 
-             'createQC',
-             'viewQC',
-             'updateQC',
-             'deleteQC',
-
-             'createDC',
-             'viewDC',
-             'updateDC',
-             'deleteDC',
+            'createDC',
+            'viewDC',
+            'updateDC',
+            'deleteDC',
 
             'createMRF',
             'viewMRF',
@@ -208,6 +213,9 @@ const designationSchema = new mongoose.Schema({
 }, {
     timestamps: true,
 });
+
+// Same designation name allowed in different departments / companies, not twice in the same one
+designationSchema.index({ name: 1, department: 1, company: 1 }, { unique: true });
 
 const Designation = mongoose.model('Designation', designationSchema);
 
