@@ -26,6 +26,8 @@ const questionSchema = new Schema({
 
 const imageSchema = new Schema({
   mediaId: { type: String, required: true },
+  // NEW — 'image' (default, all existing data) or 'video'
+  mediaType: { type: String, enum: ['image', 'video'], default: 'image' },
   headerHandle: { type: String, default: null },
   caption: { type: String, trim: true, maxlength: 1024, default: '' },
 }, { _id: false });

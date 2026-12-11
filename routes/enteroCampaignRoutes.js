@@ -16,6 +16,16 @@ const upload = multer({
   },
 });
 
+// NEW — video upload (MP4 / 3GP, max 16 MB = WhatsApp's video limit)
+const uploadVideo = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 16 * 1024 * 1024 },
+  fileFilter: (req, file, cb) => {
+    if (!['video/mp4', 'video/3gpp'].includes(file.mimetype)) return cb(new Error('Only MP4 or 3GP videos are allowed.'), false);
+    cb(null, true);
+  },
+});
+
 const uploadFile = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 5 * 1024 * 1024 },
@@ -30,6 +40,7 @@ router.get('/templates',                  permissionMiddleware(['viewEnteroCampa
 router.get('/templates/approved',         permissionMiddleware(['viewEnteroCampaign']),   ctrl.listApprovedTemplates);
 router.post('/templates',                 permissionMiddleware(['createEnteroCampaign']), ctrl.createTemplate);
 router.post('/templates/upload-image',    permissionMiddleware(['createEnteroCampaign']), upload.single('image'), ctrl.uploadTemplateImage);
+router.post('/templates/upload-video',    permissionMiddleware(['createEnteroCampaign']), uploadVideo.single('video'), ctrl.uploadTemplateVideo);
 router.put('/templates/:id',              permissionMiddleware(['updateEnteroCampaign']), ctrl.updateTemplate);
 router.delete('/templates/:id',           permissionMiddleware(['deleteEnteroCampaign']), ctrl.deleteTemplate);
 router.post('/templates/:id/submit',      permissionMiddleware(['createEnteroCampaign']), ctrl.submitTemplate);
