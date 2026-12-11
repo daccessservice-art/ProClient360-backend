@@ -183,6 +183,32 @@ exports.uploadTemplateImage = async (req, res) => {
   }
 };
 
+// NEW — POST /api/campaigns/templates/upload-video
+// multipart/form-data, field name "video" (MP4 or 3GP, max 16 MB — WhatsApp's
+// limit). Same two uploads as images: a mediaId (used when sending) and a
+// headerHandle (used when the FIRST media item is the template's header).
+exports.uploadTemplateVideo = async (req, res) => {
+  try {
+    if (!req.file) return res.status(400).json({ success: false, error: 'No video file uploaded.' });
+
+    const mediaId = await wa.uploadMedia(req.file.buffer, req.file.mimetype, req.file.originalname);
+
+    let headerHandle = null;
+    let headerHandleError = null;
+    try {
+      headerHandle = await wa.uploadMediaForHeaderHandle(req.file.buffer, req.file.mimetype);
+    } catch (err) {
+      headerHandleError = err.response?.data?.error?.message || err.message;
+      console.warn('[Campaign] Failed to get header handle for video:', headerHandleError);
+    }
+
+    res.status(200).json({ success: true, mediaId, headerHandle, headerHandleError, mediaType: 'video' });
+  } catch (err) {
+    const msg = err.response?.data?.error?.message || err.message;
+    res.status(500).json({ success: false, error: msg });
+  }
+};
+
 // POST /api/campaigns/templates/:id/submit
 exports.submitTemplate = async (req, res) => {
   try {
@@ -285,7 +311,8 @@ exports.sendCampaign = async (req, res) => {
       // regression bug from the earlier attempt today — re-verifying
       // it's present this time.
       const headerImageMediaId = template.images?.[0]?.headerHandle ? template.images[0].mediaId : undefined;
-      const result = await wa.sendTemplateMessage(customer.phoneNumber1, template.metaTemplateName, template.language, headerImageMediaId);
+      const headerMediaType = template.images?.[0]?.mediaType || 'image'; // NEW — image or video header
+      const result = await wa.sendTemplateMessage(customer.phoneNumber1, template.metaTemplateName, template.language, headerImageMediaId, headerMediaType);
 
       if (result.ok) {
         recipients.push({ customerId: customer._id, name, mobile: customer.phoneNumber1, status: 'sent' });
@@ -301,7 +328,7 @@ exports.sendCampaign = async (req, res) => {
         let firstImageAlreadySent = !!headerImageMediaId;
         if (!firstImageAlreadySent && template.images && template.images.length > 0) {
           const firstImg = template.images[0];
-          const immediateResult = await wa.sendImageMessage(customer.phoneNumber1, firstImg.mediaId, firstImg.caption);
+          const immediateResult = await wa.sendMediaMessage(customer.phoneNumber1, firstImg); // image or video
           if (immediateResult.ok) {
             firstImageAlreadySent = true;
             console.log(`[Campaign] First image sent immediately to ${customer.phoneNumber1} (session window was already open).`);
@@ -625,7 +652,7 @@ async function advanceSession(phone, listReplyId, listReplyTitle) {
 
     if (sessionImages.length > 0) {
       for (const img of sessionImages) {
-        const imgResult = await wa.sendImageMessage(phone, img.mediaId, img.caption);
+        const imgResult = await wa.sendMediaMessage(phone, img); // image or video
         if (imgResult.ok) {
           console.log(`[Campaign Session] Image sent successfully to ${phone}, mediaId: ${img.mediaId}`);
         } else {
@@ -936,7 +963,8 @@ exports.sendCampaignToNumbers = async (req, res) => {
       // sendCampaign. Same reasoning: an approved header-image template
       // requires this parameter on every send or WhatsApp rejects it.
       const headerImageMediaId = template.images?.[0]?.headerHandle ? template.images[0].mediaId : undefined;
-      const result = await wa.sendTemplateMessage(phone, template.metaTemplateName, template.language, headerImageMediaId);
+      const headerMediaType = template.images?.[0]?.mediaType || 'image'; // NEW — image or video header
+      const result = await wa.sendTemplateMessage(phone, template.metaTemplateName, template.language, headerImageMediaId, headerMediaType);
 
       if (result.ok) {
         logRecipients.push({ customerId: null, name, mobile: phone, status: 'sent' });
@@ -945,7 +973,7 @@ exports.sendCampaignToNumbers = async (req, res) => {
         let firstImageAlreadySent = !!headerImageMediaId;
         if (!firstImageAlreadySent && template.images && template.images.length > 0) {
           const firstImg = template.images[0];
-          const immediateResult = await wa.sendImageMessage(phone, firstImg.mediaId, firstImg.caption);
+          const immediateResult = await wa.sendMediaMessage(phone, firstImg); // image or video
           if (immediateResult.ok) firstImageAlreadySent = true;
         }
 

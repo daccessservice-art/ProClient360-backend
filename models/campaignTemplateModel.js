@@ -26,6 +26,8 @@ const questionSchema = new Schema({
 
 const imageSchema = new Schema({
   mediaId: { type: String, required: true }, // used for SESSION sends (images after first reply)
+  // NEW — 'image' (default, all existing data) or 'video'
+  mediaType: { type: String, enum: ['image', 'video'], default: 'image' },
   // NEW — a completely different identifier, obtained via Meta's separate
   // "Resumable Upload" process. Only the FIRST image's headerHandle is
   // ever used — to attach it directly to the template itself, so it's

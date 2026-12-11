@@ -16,6 +16,16 @@ const upload = multer({
   },
 });
 
+// NEW — video upload (MP4 / 3GP, max 16 MB = WhatsApp's video limit)
+const uploadVideo = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 16 * 1024 * 1024 },
+  fileFilter: (req, file, cb) => {
+    if (!['video/mp4', 'video/3gpp'].includes(file.mimetype)) return cb(new Error('Only MP4 or 3GP videos are allowed.'), false);
+    cb(null, true);
+  },
+});
+
 // NEW — separate multer instance for uploading a recipient list
 // (CSV/Excel), distinct from the image-only one above.
 const uploadFile = multer({
@@ -39,6 +49,8 @@ router.post('/templates/:id/sync-status', permissionMiddleware(['viewCampaign'])
 
 // NEW — image upload for a template's session images (1–5 per template)
 router.post('/templates/upload-image', permissionMiddleware(['createCampaign']), upload.single('image'), ctrl.uploadTemplateImage);
+// ✅ NEW — video upload for a template (MP4 / 3GP, max 16 MB)
+router.post('/templates/upload-video', permissionMiddleware(['createCampaign']), uploadVideo.single('video'), ctrl.uploadTemplateVideo);
 
 // Sending
 router.post('/send', permissionMiddleware(['sendCampaign']), ctrl.sendCampaign);

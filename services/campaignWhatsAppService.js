@@ -75,7 +75,7 @@ async function uploadMediaForHeaderHandle(fileBuffer, mimeType) {
     {
       params: { file_length: fileBuffer.length, file_type: mimeType },
       headers: { apikey: WABA_API_KEY },
-      timeout: 15000, // FIXED: was unset — a hang here could block the whole upload request indefinitely with no error ever reaching the browser
+      timeout: 30000, // FIXED: was unset — a hang here could block the whole upload request indefinitely with no error ever reaching the browser
     }
   );
   const sessionId = step1.data?.id;
@@ -84,7 +84,7 @@ async function uploadMediaForHeaderHandle(fileBuffer, mimeType) {
   const step2 = await axios.post(
     `${WABA_BASE_URL}/${sessionId}`,
     fileBuffer,
-    { headers: { apikey: WABA_API_KEY, 'Content-Type': 'application/octet-stream' }, timeout: 15000 }
+    { headers: { apikey: WABA_API_KEY, 'Content-Type': 'application/octet-stream' }, timeout: 180000, maxBodyLength: Infinity, maxContentLength: Infinity }
   );
   const handle = step2.data?.h;
   if (!handle) throw new Error('Pinnacle did not return a file handle.');
@@ -95,12 +95,14 @@ async function submitTemplateToMeta(templateDoc) {
   if (!WABA_ID) throw new Error('WABA_ID is not set in .env.');
 
   const headerHandle = templateDoc.images?.[0]?.headerHandle;
+  // NEW — header can be an IMAGE (default) or a VIDEO
+  const isVideoHeader = templateDoc.images?.[0]?.mediaType === 'video';
 
   if (!templateDoc.metaTemplateId) {
     // ── CREATE (first submission) ──
     const components = [];
     if (headerHandle) {
-      components.push({ type: 'HEADER', format: 'IMAGE', example: { header_handle: [headerHandle] } });
+      components.push({ type: 'HEADER', format: isVideoHeader ? 'VIDEO' : 'IMAGE', example: { header_handle: [headerHandle] } });
     }
     components.push({ type: 'BODY', text: templateDoc.bodyText });
     if (templateDoc.buttons && templateDoc.buttons.length > 0) {
@@ -125,7 +127,7 @@ async function submitTemplateToMeta(templateDoc) {
   // ── EDIT (resubmission of an already-created template) ──
   const components = [];
   if (headerHandle) {
-    components.push({ type: 'header', format: 'image', example: { header_handle: [headerHandle] } });
+    components.push({ type: 'header', format: isVideoHeader ? 'video' : 'image', example: { header_handle: [headerHandle] } });
   }
   components.push({ type: 'body', text: templateDoc.bodyText });
   if (templateDoc.buttons && templateDoc.buttons.length > 0) {
@@ -165,7 +167,7 @@ async function checkTemplateStatus(metaTemplateName) {
  * outbound blast — static text, not clickable beyond its 3 quick-reply
  * buttons).
  */
-async function sendTemplateMessage(toRawNumber, metaTemplateName, language, headerImageMediaId) {
+async function sendTemplateMessage(toRawNumber, metaTemplateName, language, headerImageMediaId, headerMediaType = 'image') {
   const to = formatIndianMobile(toRawNumber);
   if (!to) return { ok: false, reason: `Invalid phone number: "${toRawNumber}"` };
 
@@ -182,7 +184,9 @@ async function sendTemplateMessage(toRawNumber, metaTemplateName, language, head
       // creation time was only an example for Meta's review — this
       // regular mediaId is what customers actually see.
       ...(headerImageMediaId
-        ? { components: [{ type: 'header', parameters: [{ type: 'image', image: { id: headerImageMediaId } }] }] }
+        ? (headerMediaType === 'video'
+          ? { components: [{ type: 'header', parameters: [{ type: 'video', video: { id: headerImageMediaId } }] }] }
+          : { components: [{ type: 'header', parameters: [{ type: 'image', image: { id: headerImageMediaId } }] }] })
         : {}),
     },
   };
@@ -300,7 +304,7 @@ async function uploadMedia(fileBuffer, mimeType, filename) {
   const res = await axios.post(
     `${WABA_BASE_URL}/${WABA_PHONE_NUMBER_ID}/media`,
     form,
-    { headers: { ...form.getHeaders(), apikey: WABA_API_KEY }, timeout: 30000 }
+    { headers: { ...form.getHeaders(), apikey: WABA_API_KEY }, timeout: 180000, maxBodyLength: Infinity, maxContentLength: Infinity }
   );
 
   const mediaId = res.data?.response?.id;
@@ -335,7 +339,39 @@ async function sendImageMessage(toRawNumber, mediaId, caption = '') {
   }
 }
 
+// NEW — sends a single video as a session message (same 24-hour rule as
+// images). Per Pinnacle's "Send Video Message" docs: type "video".
+async function sendVideoMessage(toRawNumber, mediaId, caption = '') {
+  const to = formatIndianMobile(toRawNumber);
+  if (!to) return { ok: false, reason: `Invalid phone number: "${toRawNumber}"` };
+  if (!mediaId) return { ok: false, reason: 'No mediaId provided.' };
+
+  const payload = {
+    messaging_product: 'whatsapp',
+    recipient_type: 'individual',
+    to,
+    type: 'video',
+    video: { id: mediaId, ...(caption ? { caption } : {}) },
+  };
+
+  try {
+    const res = await client.post(`/${WABA_PHONE_NUMBER_ID}/messages`, payload);
+    return { ok: true, data: res.data };
+  } catch (err) {
+    const reason = err.response?.data?.error?.message || err.response?.data?.message || err.message;
+    return { ok: false, reason };
+  }
+}
+
+// NEW — picks image or video send based on the media item's type.
+function sendMediaMessage(toRawNumber, mediaItem) {
+  if (mediaItem?.mediaType === 'video') return sendVideoMessage(toRawNumber, mediaItem.mediaId, mediaItem.caption);
+  return sendImageMessage(toRawNumber, mediaItem?.mediaId, mediaItem?.caption);
+}
+
 module.exports = {
+  sendVideoMessage,
+  sendMediaMessage,
   formatIndianMobile,
   slugify,
   submitTemplateToMeta,
