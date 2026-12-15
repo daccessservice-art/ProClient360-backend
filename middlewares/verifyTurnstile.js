@@ -1,34 +1,46 @@
-// middleware/verifyTurnstile.js
+// middlewares/verifyTurnstile.js
 // Checks the Cloudflare Turnstile token BEFORE the email/password are checked.
 // Needs Node 18+ (built-in fetch).
 //
 // Backend .env settings:
-//   TURNSTILE_ENABLED=true          -> production / live server (check is enforced)
-//   TURNSTILE_ENABLED=false         -> local development (check is skipped)
-//   TURNSTILE_SECRET_KEY=xxxx       -> required when enabled
+//   TURNSTILE_ENABLED=true     -> check is enforced on the live server
+//   TURNSTILE_SECRET_KEY=xxxx  -> required when enabled
+//   NODE_ENV=production        -> marks this machine as the live server
+//
+// On your own computer (no NODE_ENV=production) the check is skipped,
+// even if TURNSTILE_ENABLED=true is in .env.
 
 const SITEVERIFY_URL = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
 
-// Runs only on the live server. Render sets RENDER=true automatically;
-// NODE_ENV=production also counts. On your own computer it is skipped,
-// even if TURNSTILE_ENABLED=true is in .env.
-const IS_LIVE_SERVER =
-  process.env.RENDER === "true" || process.env.NODE_ENV === "production";
-const TURNSTILE_ENABLED =
-  process.env.TURNSTILE_ENABLED === "true" && IS_LIVE_SERVER;
-
-if (TURNSTILE_ENABLED && !process.env.TURNSTILE_SECRET_KEY) {
-  console.error("[Turnstile] TURNSTILE_ENABLED=true but TURNSTILE_SECRET_KEY is missing. Logins will be rejected.");
+// Read settings at request time, so it works no matter when dotenv is loaded
+function getSettings() {
+  const isLiveServer =
+    process.env.RENDER === "true" || process.env.NODE_ENV === "production";
+  return {
+    enabled: process.env.TURNSTILE_ENABLED === "true" && isLiveServer,
+    secret: process.env.TURNSTILE_SECRET_KEY,
+  };
 }
-if (!TURNSTILE_ENABLED) {
-  console.warn("[Turnstile] Disabled on this machine (local development). On the live server it must show as enabled.");
-} else {
-  console.log("[Turnstile] Enabled: every login is checked by Cloudflare.");
+
+let statusLogged = false;
+function logStatusOnce(settings) {
+  if (statusLogged) return;
+  statusLogged = true;
+  if (!settings.enabled) {
+    console.warn("[Turnstile] Disabled on this machine (local development). On the live server it must show as enabled.");
+  } else if (!settings.secret) {
+    console.error("[Turnstile] Enabled but TURNSTILE_SECRET_KEY is missing. Logins will be rejected.");
+  } else {
+    console.log("[Turnstile] Enabled: every login is checked by Cloudflare.");
+  }
 }
 
 async function verifyTurnstile(req, res, next) {
+  const settings = getSettings();
+  logStatusOnce(settings);
+
   // Local development: skip the Cloudflare check
-  if (!TURNSTILE_ENABLED) return next();
+  if (!settings.enabled) return next();
 
   // Frontend (useAuth.js) sends the Cloudflare token as "tokenCF"
   const token = req.body && (req.body.tokenCF || req.body.captchaToken);
@@ -44,7 +56,7 @@ async function verifyTurnstile(req, res, next) {
   const ip = req.headers["cf-connecting-ip"] || req.ip;
 
   const form = new URLSearchParams();
-  form.append("secret", process.env.TURNSTILE_SECRET_KEY);
+  form.append("secret", settings.secret || "");
   form.append("response", token);
   if (ip) form.append("remoteip", ip);
 
@@ -54,7 +66,7 @@ async function verifyTurnstile(req, res, next) {
 
     // The token must be valid AND come from the login form (action set in Login.js)
     if (!result.success || result.action !== "login") {
-      console.warn("Turnstile failed:", result["error-codes"]);
+      console.warn("[Turnstile] Failed:", result["error-codes"]);
       return res.status(403).json({
         success: false,
         error: "Security check failed. Please refresh the page and try again.",
@@ -63,7 +75,7 @@ async function verifyTurnstile(req, res, next) {
 
     return next();
   } catch (err) {
-    console.error("Turnstile verification error:", err);
+    console.error("[Turnstile] Verification error:", err);
     // Fail closed: if Cloudflare cannot be reached, do not allow the login
     return res.status(503).json({
       success: false,
