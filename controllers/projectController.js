@@ -14,8 +14,12 @@ const { logCreation, logUpdate, logDeletion } = require('../helpers/activityLogH
 // from mailsService/dailyProjectReport.js
 
 // ─── ✅ NEW: Project approval helpers ─────────────────────────────────────────
-// Only this designation can approve / reject projects.
-const APPROVER_DESIGNATION = "director customer delight";
+// ✅ CHANGED: these designations can approve / reject projects.
+const APPROVER_DESIGNATIONS = [
+  "director customer delight",
+  "director customer delight1",
+  "director customer delight 1",
+];
 
 const getDesignationName = async (user) => {
   const d = user?.designation;
@@ -33,8 +37,8 @@ const getDesignationName = async (user) => {
 
 const isProjectApprover = async (user) => {
   if (!user || !user.company) return false; // company login is not an employee
-  const name = (await getDesignationName(user)).trim().toLowerCase();
-  return name === APPROVER_DESIGNATION;
+  const name = (await getDesignationName(user)).toLowerCase().replace(/\s+/g, " ").trim();
+  return APPROVER_DESIGNATIONS.includes(name);
 };
 // ──────────────────────────────────────────────────────────────────────────────
 

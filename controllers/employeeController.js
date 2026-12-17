@@ -9,6 +9,14 @@ const EmployeeHistory = require('../models/employeeHistoryModel');
 const TaskSheet = require('../models/taskSheetModel');
 const Service = require('../models/serviceModel');
 const { newUserMail } = require('../mailsService/newEmpCreation');
+// ✅ NEW: employee skills (HR rating 1–10) + matcher for future AI suggestions
+const {
+  normalizeSkills,
+  skillsToText,
+  getCompanySkills,
+  findBestEmployeesForSkills,
+  suggestEmployeesForText,
+} = require('../services/skillMatcher');
 
 // ✅ FIXED: Removed status filter - Employee model doesn't have status field
 // ✅ FIXED: Removed stray "hourlyrate" word that was causing the error
@@ -371,5 +379,118 @@ exports.updateEmployee = async (req, res) => {
   } catch (error) {
     console.log(error);
     res.status(400).json({ error: 'Error while updating Employee: ' + error.message });
+  }
+};
+
+
+// ================= ✅ NEW: EMPLOYEE SKILLS =================
+
+// PUT /api/employee/:id/skills   body: { skills: [{ name, rating (1-10), notes }], changeReason? }
+// Replaces the employee's full skill list (send [] to clear all).
+exports.updateSkills = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const user = req.user;
+    const companyId = user.company || user._id;
+
+    const employee = await Employee.findOne({ _id: id, company: companyId }).select('name skills').lean();
+    if (!employee) {
+      return res.status(404).json({ success: false, error: 'Employee not found' });
+    }
+
+    const { skills, error } = normalizeSkills(req.body.skills);
+    if (error) {
+      return res.status(400).json({ success: false, error });
+    }
+
+    // keep old updatedAt/updatedBy when a skill did not change
+    const now = new Date();
+    const previous = new Map((employee.skills || []).map((s) => [s.key, s]));
+    const finalSkills = skills.map((s) => {
+      const prev = previous.get(s.key);
+      const unchanged = prev && prev.rating === s.rating && (prev.notes || '') === s.notes && prev.name === s.name;
+      return {
+        ...s,
+        updatedAt: unchanged ? prev.updatedAt : now,
+        updatedBy: unchanged ? prev.updatedBy : user._id,
+      };
+    });
+
+    // updateOne validates only the skills path (old employee records with other
+    // invalid fields will not block saving skills)
+    await Employee.updateOne(
+      { _id: id, company: companyId },
+      { $set: { skills: finalSkills } },
+      { runValidators: true }
+    );
+
+    const oldText = skillsToText(employee.skills || []);
+    const newText = skillsToText(finalSkills);
+    if (oldText !== newText) {
+      await EmployeeHistory.create({
+        employeeId: id,
+        fieldName: 'skills',
+        oldValue: oldText || 'None',
+        newValue: newText || 'None',
+        changeReason: req.body.changeReason || 'Skills updated by HR',
+      });
+    }
+
+    res.status(200).json({
+      success: true,
+      message: `Skills of ${employee.name} saved successfully`,
+      skills: finalSkills,
+    });
+  } catch (error) {
+    console.error('Error updating employee skills:', error);
+    res.status(400).json({ success: false, error: 'Error while saving skills: ' + error.message });
+  }
+};
+
+// GET /api/employee/skills/list  -> all distinct skills used in the company
+exports.getSkillList = async (req, res) => {
+  try {
+    const user = req.user;
+    const skills = await getCompanySkills(user.company || user._id);
+    res.status(200).json({ success: true, skills });
+  } catch (error) {
+    console.error('Error fetching skill list:', error);
+    res.status(500).json({ success: false, error: 'Error while fetching skills: ' + error.message });
+  }
+};
+
+// POST /api/employee/skills/match
+// body: { skills: ["CCTV", "Networking"] }        -> rank by these skills
+//   or  { text: "Gate camera not recording" }      -> detect skills from text, then rank
+// optional: limit, minRating, departmentId, excludeIds
+exports.matchEmployeesBySkills = async (req, res) => {
+  try {
+    const user = req.user;
+    const companyId = user.company || user._id;
+    const { skills, text, limit, minRating, departmentId, excludeIds } = req.body || {};
+    const options = { limit, minRating, departmentId, excludeIds };
+
+    let list = skills;
+    if (typeof list === 'string') list = list.split(',');
+
+    if (Array.isArray(list) && list.some((s) => String(s?.name || s || '').trim())) {
+      const suggestions = await findBestEmployeesForSkills(companyId, list, options);
+      return res.status(200).json({ success: true, detectedSkills: null, suggestions });
+    }
+
+    if (typeof text === 'string' && text.trim()) {
+      const { detectedSkills, suggestions } = await suggestEmployeesForText(companyId, text.slice(0, 5000), options);
+      return res.status(200).json({
+        success: true,
+        detectedSkills,
+        suggestions,
+        message: detectedSkills.length ? undefined : 'No known skill found in this text',
+      });
+    }
+
+    return res.status(400).json({ success: false, error: 'Send skills or text to match' });
+  } catch (error) {
+    console.error('Error matching employees by skills:', error);
+    res.status(500).json({ success: false, error: 'Error while matching employees: ' + error.message });
   }
 };
