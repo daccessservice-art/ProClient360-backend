@@ -733,11 +733,104 @@ exports.exportCustomersPDF = async (req, res) => {
   }
 };
 
+// ── Build query from the filters selected in Customer Master (used by Excel exports) ──
+// Same filter rules as showAll, so the Excel matches what is shown in the table.
+const buildExportQuery = async (req, extraCondition = null) => {
+  const companyId = req.user.company || req.user._id;
+  const clean = (value) => {
+    const text = typeof value === "string" ? value.trim() : "";
+    return ["null", "undefined"].includes(text.toLowerCase()) ? "" : text;
+  };
+
+  const q = clean(req.query.q);
+  const createdBy = clean(req.query.createdBy);
+  const ownedBy = clean(req.query.ownedBy);
+  const priority = clean(req.query.priority);
+  const industryType = clean(req.query.industryType);
+  const customerType = clean(req.query.customerType);
+
+  const conditions = [{ company: companyId }];
+  if (extraCondition) conditions.push(extraCondition);
+
+  if (q) {
+    const searchRegex = new RegExp(req.query.q, "i");
+    conditions.push({
+      $or: [
+        { custName: { $regex: searchRegex } },
+        { email: { $regex: searchRegex } },
+        { GSTNo: { $regex: searchRegex } },
+        { phoneNumber1: { $regex: searchRegex } },
+        { industryType: { $regex: searchRegex } },
+      ],
+    });
+  }
+
+  if (ownedBy) {
+    if (ownedBy.toLowerCase() === "na") {
+      conditions.push({
+        $or: [
+          { ownedBy: { $exists: false } },
+          { ownedBy: null },
+          { ownedBy: "" },
+          { ownedBy: { $regex: /^na$/i } },
+          { ownedBy: "N/A" },
+          { ownedBy: "n/a" },
+        ],
+      });
+    } else {
+      conditions.push({ ownedBy });
+    }
+  }
+
+  if (createdBy) {
+    const Employee = require("../models/employeeModel");
+    const emp = await Employee.findOne({
+      name: createdBy,
+      $or: [{ company: companyId }, { _id: companyId }],
+    }).select("_id");
+    // Employee not found → match nothing (same as the table)
+    conditions.push(emp ? { createdBy: emp._id } : { _id: null });
+  }
+
+  if (priority) {
+    if (priority.toUpperCase() === "NA") {
+      conditions.push({
+        $or: [
+          { customerPriority: { $exists: false } },
+          { customerPriority: null },
+          { customerPriority: "" },
+        ],
+      });
+    } else {
+      conditions.push({ customerPriority: priority.toUpperCase() });
+    }
+  }
+
+  if (industryType) {
+    if (industryType.toUpperCase() === "NA") {
+      conditions.push({
+        $or: [
+          { industryType: { $exists: false } },
+          { industryType: null },
+          { industryType: "" },
+        ],
+      });
+    } else {
+      conditions.push({ industryType });
+    }
+  }
+
+  if (customerType) {
+    conditions.push({ customerType: customerType.toLowerCase() });
+  }
+
+  return { $and: conditions };
+};
+
 // ── Excel Export ──
 exports.exportCustomersExcel = async (req, res) => {
   try {
-    const user = req.user;
-    const query = { company: user.company || user._id };
+    const query = await buildExportQuery(req);
 
     const customers = await Customer.find(query)
       .select('custName email phoneNumber1 phoneNumber2 GSTNo zone billingAddress customerContactPersonName1 customerContactPersonEmail1 customerContactPersonDesignation1 customerContactPersonName2 customerContactPersonEmail2 customerContactPersonDesignation2 customerContactPersonName3 phoneNumber3 customerContactPersonEmail3 customerContactPersonDesignation3 createdAt createdBy ownedBy industryType industryTypeOther customerPriority customerType branchOf isChecked')
@@ -1141,8 +1234,7 @@ exports.exportNotVerifiedCustomersPDF = async (req, res) => {
 // ── Verified Customers Excel Export (NEW) ──
 exports.exportVerifiedCustomersExcel = async (req, res) => {
   try {
-    const user = req.user;
-    const query = { company: user.company || user._id, isChecked: true };
+    const query = await buildExportQuery(req, { isChecked: true });
 
     const customers = await Customer.find(query)
       .select('custName email phoneNumber1 phoneNumber2 GSTNo zone billingAddress customerContactPersonName1 customerContactPersonEmail1 customerContactPersonDesignation1 customerContactPersonName2 customerContactPersonEmail2 customerContactPersonDesignation2 customerContactPersonName3 phoneNumber3 customerContactPersonEmail3 customerContactPersonDesignation3 createdAt createdBy ownedBy industryType industryTypeOther customerPriority customerType branchOf isChecked')
@@ -1285,11 +1377,9 @@ exports.exportVerifiedCustomersExcel = async (req, res) => {
 // ── Not Verified Customers Excel Export (NEW) ──
 exports.exportNotVerifiedCustomersExcel = async (req, res) => {
   try {
-    const user = req.user;
-    const query = {
-      company: user.company || user._id,
+    const query = await buildExportQuery(req, {
       $or: [{ isChecked: false }, { isChecked: { $exists: false } }],
-    };
+    });
 
     const customers = await Customer.find(query)
       .select('custName email phoneNumber1 phoneNumber2 GSTNo zone billingAddress customerContactPersonName1 customerContactPersonEmail1 customerContactPersonDesignation1 customerContactPersonName2 customerContactPersonEmail2 customerContactPersonDesignation2 customerContactPersonName3 phoneNumber3 customerContactPersonEmail3 customerContactPersonDesignation3 createdAt createdBy ownedBy industryType industryTypeOther customerPriority customerType branchOf isChecked')
