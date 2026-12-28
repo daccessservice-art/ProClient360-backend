@@ -96,6 +96,10 @@ const sendOne = async ({ employeeId, fromUser, type, message, service, ticket })
           android: { priority: 'high', notification: { sound: 'default', channelId: 'service_notifications' } },
           apns:    { payload: { aps: { sound: 'default', badge: 1 } } },
         });
+        console.log('FCM notification sent successfully');
+        console.log('Firebase Project:', admin.app().options.projectId);
+        console.log('Employee:', employee.name);
+        console.log('FCM Token exists:', !!employee.fcmToken);
         console.log(`📲 Service push sent to ${employee.name}`);
       } catch (pushErr) {
         console.error('⚠️ Service FCM push failed (non-blocking):', pushErr.message);

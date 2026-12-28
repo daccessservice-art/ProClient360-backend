@@ -45,6 +45,47 @@ const buildDateCondition = (dateStr) => {
   };
 };
 
+// ══════════════════════════════════════════════════════════════
+// ✅ NEW: Double lead helpers — same Product + Mobile + Company name
+//    Mobile: last 10 digits (+91-98765 43210 = 9876543210)
+//    Company / Product: ignores capital letters, extra spaces, product order
+// ══════════════════════════════════════════════════════════════
+const normalizeText   = (v) => String(v || '').trim().toLowerCase().replace(/\s+/g, ' ');
+const normalizeMobile = (v) => String(v || '').replace(/\D/g, '').slice(-10);
+
+const getDuplicateKey = (lead) => {
+  const mobile   = normalizeMobile(lead.SENDER_MOBILE);
+  const company  = normalizeText(lead.SENDER_COMPANY);
+  const products = [...new Set(
+    normalizeText(lead.QUERY_PRODUCT_NAME).split(',').map(p => p.trim()).filter(Boolean)
+  )].sort().join(',');
+  if (mobile.length < 6 || !company || !products) return null; // all 3 must be filled
+  return `${mobile}|${company}|${products}`;
+};
+
+// Returns { duplicateKey: [matching leads] } for the given leads
+const findLeadsByDuplicateKey = async (companyId, leads) => {
+  const keys = new Set(leads.map(getDuplicateKey).filter(Boolean));
+  if (keys.size === 0) return {};
+
+  const mobiles = [...new Set([...keys].map(k => k.split('|')[0]))];
+  const candidates = await Lead.find({
+    company: new Types.ObjectId(companyId),
+    SENDER_MOBILE: { $in: mobiles.map(m => new RegExp(m.split('').join('\\D*') + '\\D*$')) },
+  })
+    .select('SENDER_COMPANY SENDER_NAME SENDER_MOBILE QUERY_PRODUCT_NAME STATUS assignedTo createdAt')
+    .populate('assignedTo', 'name')
+    .sort({ createdAt: -1 })
+    .lean();
+
+  const grouped = {};
+  candidates.forEach(c => {
+    const key = getDuplicateKey(c);
+    if (key && keys.has(key)) (grouped[key] = grouped[key] || []).push(c);
+  });
+  return grouped;
+};
+
 exports.getLeads = async (req, res) => {
   const user = req.user;
   const page  = parseInt(req.query.page)  || 1;
@@ -423,6 +464,25 @@ exports.getMyLeads = async (req, res) => {
     const totalRecords = await Lead.countDocuments(query);
     const totalPages   = Math.ceil(totalRecords / limit);
 
+    // ✅ NEW: double leads on this page → { leadId: [other same leads] }
+    //    (skipped for the funnel's "load all" request; an error here never breaks the list)
+    const duplicateLeads = {};
+    if (limit <= 100) {
+      try {
+        const grouped = await findLeadsByDuplicateKey(user.company || user._id, leads);
+        leads.forEach(l => {
+          const others = (grouped[getDuplicateKey(l)] || []).filter(d => String(d._id) !== String(l._id));
+          if (others.length > 0) {
+            duplicateLeads[l._id] = others.map(d => ({
+              _id: d._id, STATUS: d.STATUS, assignedToName: d.assignedTo?.name || 'Not assigned',
+            }));
+          }
+        });
+      } catch (dupErr) {
+        console.error('Double lead check failed (non-blocking):', dupErr.message);
+      }
+    }
+
     const cardBase = { $and: [baseMatch, fyFilter] };
 
     const [
@@ -460,6 +520,7 @@ exports.getMyLeads = async (req, res) => {
     res.status(200).json({
       success: true,
       leads,
+      duplicateLeads, // ✅ NEW
       leadCounts: {
         allLeadsCount,
         ongogingCount: ongoingCount,
@@ -752,6 +813,80 @@ exports.createLead = async (req, res) => {
     res.status(200).json({ success: true, message: 'Lead created successfully.', data: populatedLead });
   } catch (error) {
     console.error('Error creating lead:', error);
+    res.status(500).json({ success: false, error: 'Internal Server Error: ' + error.message });
+  }
+};
+
+// ══════════════════════════════════════════════════════════════
+// ✅ NEW: checkDuplicateLead — only tells if the same lead already exists
+// ══════════════════════════════════════════════════════════════
+exports.checkDuplicateLead = async (req, res) => {
+  try {
+    const user = req.user;
+    const { SENDER_MOBILE, SENDER_COMPANY, QUERY_PRODUCT_NAME } = req.body;
+    const newLead = { SENDER_MOBILE, SENDER_COMPANY, QUERY_PRODUCT_NAME };
+
+    const grouped    = await findLeadsByDuplicateKey(user.company || user._id, [newLead]);
+    const duplicates = grouped[getDuplicateKey(newLead)] || [];
+
+    res.status(200).json({ success: true, isDuplicate: duplicates.length > 0, duplicates });
+  } catch (error) {
+    console.error('Error checking duplicate lead:', error);
+    res.status(500).json({ success: false, error: 'Internal Server Error: ' + error.message });
+  }
+};
+
+// ══════════════════════════════════════════════════════════════
+// ✅ NEW: reopenLead — Lost → Ongoing, only by the lead's own sales employee
+// ══════════════════════════════════════════════════════════════
+exports.reopenLead = async (req, res) => {
+  try {
+    const user = req.user;
+    const { id } = req.params;
+
+    if (!Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ success: false, error: 'Invalid lead ID format.' });
+    }
+
+    const lead = await Lead.findOne({ _id: id, company: user.company || user._id });
+    if (!lead) {
+      return res.status(404).json({ success: false, error: 'Lead not found.' });
+    }
+    if (String(lead.assignedTo || '') !== String(user._id)) {
+      return res.status(403).json({ success: false, error: 'Only the assigned sales employee can reopen this lead.' });
+    }
+    if (lead.STATUS !== 'Lost') {
+      return res.status(400).json({ success: false, error: 'Only a "Lost" lead can be reopened.' });
+    }
+
+    const lostReason = lead.rem;
+
+    lead.STATUS           = 'Ongoing';
+    lead.step             = '1. Call Not Connect/ Callback';
+    lead.complated        = 0;
+    lead.nextFollowUpDate = null;
+    lead.rem              = '';
+
+    // Old history stays; the lost reason is kept in this new entry
+    lead.previousActions.push({
+      _id:              new Types.ObjectId(),
+      status:           'Ongoing',
+      step:             '1. Call Not Connect/ Callback',
+      nextFollowUpDate: null,
+      rem:              `Lead reopened from Lost.${lostReason ? ` Lost reason was: ${lostReason}` : ''}`,
+      completion:       0,
+      quotation:        lead.quotation || 0,
+      callLeads:        lead.callLeads || 'Warm Leads',
+      actionBy:         { name: user.name || 'System', userId: user._id },
+      createdAt:        new Date(),
+    });
+
+    await lead.save();
+    await logStatusChange(lead, 'Lost', 'Ongoing', user, req);
+
+    res.status(200).json({ success: true, message: 'Lead reopened successfully.' });
+  } catch (error) {
+    console.error('Error reopening lead:', error);
     res.status(500).json({ success: false, error: 'Internal Server Error: ' + error.message });
   }
 };

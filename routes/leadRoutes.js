@@ -209,12 +209,17 @@ router.post('/call-attempt/:id', isLoggedIn, async (req, res) => {
   }
 });
 
+// ✅ NEW — Double lead check (same Product + Mobile + Company) — only alerts, never blocks
+router.post('/check-duplicate', permissionMiddleware(['createLead']), leadController.checkDuplicateLead);
+
 // ── PUT named routes (ALL before /:id) ───────────────────────────────
 router.put('/assign/:id',         permissionMiddleware(['assignLead']), leadController.assignLead);
 router.put('/reassign/:id',       permissionMiddleware(['updateLead']), leadController.assignLead);
 router.put('/transfer-ownership', permissionMiddleware(['updateLead']), leadController.transferOwnership);
 router.put('/submit-enquiry/:id', isLoggedIn,                          leadController.submiEnquiry);
 router.put('/meeting-log/:id',    isLoggedIn,                          leadController.saveMeetingLog);
+// ✅ NEW — Reopen a Lost lead (only the sales employee who owns the lead)
+router.put('/reopen/:id',         isLoggedIn,                          leadController.reopenLead);
 
 // ✅ NEW — WhatsApp campaign lead: marketing / sales user fills the
 //    missing details after calling the customer

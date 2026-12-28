@@ -13,6 +13,7 @@ admin.initializeApp({
     credential: admin.credential.cert(serviceAccount),
     storageBucket: process.env.Firebase_Bucket
 });
+console.log('Backend Firebase project:', admin.app().options.credential?.projectId);
 
 const bucket = admin.storage().bucket();
 
