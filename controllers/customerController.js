@@ -143,6 +143,28 @@ exports.showAll = async (req, res) => {
       .sort({ custName: 1 })
       .lean();
 
+    // ── ✅ NEW: products purchased by each customer (display only) ──
+    // Taken from Project Master → Product Name. Nothing is saved in Customer.
+    const customerProjects = await Project.find({
+      custId: { $in: customers.map((c) => c._id) },
+      approvalStatus: { $ne: "Rejected" }, // old projects without approvalStatus are included
+    })
+      .select("custId name")
+      .sort({ createdAt: -1 })
+      .lean();
+
+    const productMap = {};
+    customerProjects.forEach((p) => {
+      const productName = (p.name || "").trim();
+      if (!productName) return;
+      const key = p.custId.toString();
+      if (!productMap[key]) productMap[key] = [];
+      // same product in many projects → show only once
+      const exists = productMap[key].some((n) => n.toLowerCase() === productName.toLowerCase());
+      if (!exists) productMap[key].push(productName);
+    });
+    customers.forEach((c) => { c.purchasedProducts = productMap[c._id.toString()] || []; });
+
     // ── Filtered counts: respects all active filters ──
     const mainCount = await Customer.countDocuments({ ...query, customerType: "main" });
     const branchCount = await Customer.countDocuments({ ...query, customerType: "branch" });
