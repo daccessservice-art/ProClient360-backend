@@ -10,7 +10,7 @@
 const Notification = require('../models/notificationModel');
 const Employee = require('../models/employeeModel');
 const Ticket = require('../models/ticketModel');
-const { admin } = require('../utils/firebase');
+const { mobileApp } = require('../utils/firebase');
 
 const TITLES = {
   service_assigned:   'New Service Assigned',
@@ -73,7 +73,7 @@ const sendOne = async ({ employeeId, fromUser, type, message, service, ticket })
 
     if (employee.fcmToken) {
       try {
-        await admin.messaging().send({
+        await mobileApp.messaging().send({
           token: employee.fcmToken,
           notification: { title, body: message },
           data: {
@@ -96,10 +96,6 @@ const sendOne = async ({ employeeId, fromUser, type, message, service, ticket })
           android: { priority: 'high', notification: { sound: 'default', channelId: 'service_notifications' } },
           apns:    { payload: { aps: { sound: 'default', badge: 1 } } },
         });
-        console.log('FCM notification sent successfully');
-        console.log('Firebase Project:', admin.app().options.projectId);
-        console.log('Employee:', employee.name);
-        console.log('FCM Token exists:', !!employee.fcmToken);
         console.log(`📲 Service push sent to ${employee.name}`);
       } catch (pushErr) {
         console.error('⚠️ Service FCM push failed (non-blocking):', pushErr.message);
@@ -108,6 +104,8 @@ const sendOne = async ({ employeeId, fromUser, type, message, service, ticket })
           await Employee.updateOne({ _id: employee._id }, { $set: { fcmToken: null } });
         }
       }
+    } else {
+      console.log(`ℹ️ No FCM token for ${employee.name}, push skipped`);
     }
     return notification;
   } catch (err) {
