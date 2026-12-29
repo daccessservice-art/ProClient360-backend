@@ -46,17 +46,6 @@ const projectSchema = new mongoose.Schema({
         type: mongoose.Schema.Types.ObjectId,
         ref: 'Customer',
     },
-    // ✅ NEW: Adhoc project → customer is typed manually (optional), custId stays null
-    isAdhoc: {
-        type: Boolean,
-        default: false,
-    },
-    adhocCustomerName: {
-        type: String,
-        trim: true,
-        maxlength: [200, 'Customer name cannot exceed 200 characters'],
-        default: '',
-    },
     createdBy: {
         type: mongoose.Schema.Types.ObjectId,
         ref: 'Employee',
@@ -229,13 +218,3 @@ module.exports = Project;
 
 // ✅ Categories available as property if needed
 module.exports.PROJECT_CATEGORIES = PROJECT_CATEGORIES;
-
-// ✅ NEW: Adhoc projects have no custId. Put the typed name in custId.custName of the
-// API response, so every screen that shows project.custId.custName keeps working.
-// Use only on plain objects (.lean() / .toObject()), never on a document you will save.
-module.exports.fillAdhocCustomer = (project) => {
-    if (project && project.isAdhoc) {
-        project.custId = { custName: project.adhocCustomerName || 'Adhoc Project' };
-    }
-    return project;
-};

@@ -82,7 +82,7 @@ exports.getTaskSheet = async (req, res) => {
     const allTasks = await TaskSheet.find(query)
       .populate({
         path: 'project',
-        select: 'name startDate endDate completeLevel custId isAdhoc adhocCustomerName', // ✅ adhoc
+        select: 'name startDate endDate completeLevel custId',
         populate: { path: 'custId', select: 'custName' }
       })
       .populate('taskName', 'name')
@@ -101,7 +101,6 @@ exports.getTaskSheet = async (req, res) => {
     const progressMap = await buildEmployeeProgressMap(allTasks.map(t => t._id));
     const tasksWithProgress = allTasks.map(t => {
       const obj = t.toObject();
-      Project.fillAdhocCustomer(obj.project); // ✅ NEW: adhoc customer name
       obj.employeeProgress = progressMap[t._id.toString()] || {};
       return obj;
     });
@@ -1099,7 +1098,7 @@ exports.getMyDueStatus = async (req, res) => {
       .populate('taskName', 'name')
       .populate({
         path: 'project',
-        select: 'name projectStatus custId isAdhoc adhocCustomerName', // ✅ adhoc
+        select: 'name projectStatus custId',
         populate: { path: 'custId', select: 'custName' }
       })
       .lean();
@@ -1117,7 +1116,6 @@ exports.getMyDueStatus = async (req, res) => {
 
     tasks.forEach(t => {
       if (!t.project) return;
-      Project.fillAdhocCustomer(t.project); // ✅ NEW: adhoc customer name
       if (String(t.project.projectStatus || '').toLowerCase() === 'completed') return;
 
       const pid = (t.project._id || t.project).toString();

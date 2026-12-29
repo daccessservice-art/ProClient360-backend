@@ -76,11 +76,22 @@ exports.showAll = async (req, res) => {
 
       const customerIds = customers.map(customer => customer._id);
 
-      // ✅ CHANGED: search Customer Master names + manually typed adhoc names
-      query.$or = [
-        { custId: { $in: customerIds } },
-        { isAdhoc: true, adhocCustomerName: { $regex: search, $options: "i" } },
-      ];
+      if (customerIds.length > 0) {
+        query.custId = { $in: customerIds };
+      } else {
+        return res.status(200).json({
+          success: true,
+          projects: [],
+          pagination: {
+            currentPage: page,
+            totalPages: 0,
+            totalRecords: 0,
+            limit,
+            hasNextPage: false,
+            hasPrevPage: false,
+          },
+        });
+      }
     }
 
     const projects = await Project.find(query)
@@ -94,7 +105,6 @@ exports.showAll = async (req, res) => {
 
     // ✅ NEW: old projects have no approvalStatus → treat as Approved
     projects.forEach(p => { if (!p.approvalStatus) p.approvalStatus = 'Approved'; });
-    projects.forEach(Project.fillAdhocCustomer); // ✅ NEW: show typed name for adhoc projects
 
     if (projects.length <= 0) {
       return res.status(200).json({
@@ -167,8 +177,7 @@ exports.myProjects = async (req, res) => {
 
     const projects = await Project.find({
       _id: { $in: uniqueProjectIds },
-    }).populate("custId", "custName").lean();
-    projects.forEach(Project.fillAdhocCustomer); // ✅ NEW
+    }).populate("custId", "custName");
 
     res.status(200).json({ success: true, message: "My projects fetched successfully", projects });
   } catch (error) {
@@ -201,8 +210,6 @@ exports.create = async (req, res) => {
     let {
       name,
       custId,
-      isAdhoc,           // ✅ NEW
-      adhocCustomerName, // ✅ NEW
       completeLevel,
       purchaseOrderNo,
       purchaseOrderDate,
@@ -295,10 +302,7 @@ exports.create = async (req, res) => {
     const creatorIsApprover = await isProjectApprover(user);
 
     const newProject = new Project({
-      // ✅ NEW: adhoc project → no Customer Master link, typed name (optional)
-      custId: isAdhoc ? null : custId,
-      isAdhoc: Boolean(isAdhoc),
-      adhocCustomerName: isAdhoc ? (adhocCustomerName || '') : '',
+      custId,
       name,
       purchaseOrderNo,
       purchaseOrderDate: new Date(purchaseOrderDate),
@@ -373,8 +377,7 @@ exports.exportProjects = async (req, res) => {
       query.endDate = { $lte: new Date() };
     }
 
-    const projects = await Project.find(query).populate("custId", "custName").lean();
-    projects.forEach(Project.fillAdhocCustomer); // ✅ NEW
+    const projects = await Project.find(query).populate("custId", "custName");
 
     const doc = new PDFDocument();
     const tableWidth = 500;
@@ -472,8 +475,7 @@ exports.updateProject = async (req, res) => {
   const { id } = req.params;
   const user = req.user;
   const {
-    name, custId, isAdhoc, adhocCustomerName, // ✅ NEW: isAdhoc, adhocCustomerName
-    Address, completeLevel, purchaseOrderNo, projectStatus,
+    name, custId, Address, completeLevel, purchaseOrderNo, projectStatus,
     purchaseOrderDate, purchaseOrderValue, category, startDate, endDate, actualCompletionDate, // ✅ NEW
     advancePay, payAgainstDelivery, payAfterCompletion, remark, POCopy,
     retention, retentionDays, // ─── NEW FIELD
@@ -510,7 +512,6 @@ exports.updateProject = async (req, res) => {
     const oldProjectData = {
       name: originalData.name,
       custId: originalData.custId ? originalData.custId.toString() : null,
-      adhocCustomerName: originalData.adhocCustomerName, // ✅ NEW
       Address: serializeAddress(originalData.Address),
       completeLevel: originalData.completeLevel,
       purchaseOrderNo: originalData.purchaseOrderNo,
@@ -538,12 +539,6 @@ exports.updateProject = async (req, res) => {
     const updateData = {};
     if (name !== undefined) updateData.name = name;
     if (custId !== undefined) updateData.custId = custId;
-    // ✅ NEW: adhoc project → clear custId, save typed name. Normal project → clear typed name.
-    if (isAdhoc !== undefined) {
-      updateData.isAdhoc = Boolean(isAdhoc);
-      updateData.adhocCustomerName = isAdhoc ? (adhocCustomerName || '') : '';
-      if (isAdhoc) updateData.custId = null;
-    }
     if (Address !== undefined) updateData.Address = Address;
     if (completeLevel !== undefined) updateData.completeLevel = completeLevel;
     if (purchaseOrderNo !== undefined) updateData.purchaseOrderNo = purchaseOrderNo;
@@ -665,7 +660,6 @@ exports.updateProject = async (req, res) => {
     const updatedProject = {
       name: updatedProjectDoc.name,
       custId: updatedProjectDoc.custId ? updatedProjectDoc.custId.toString() : null,
-      adhocCustomerName: updatedProjectDoc.adhocCustomerName, // ✅ NEW
       Address: serializeAddress(updatedProjectDoc.Address),
       completeLevel: updatedProjectDoc.completeLevel,
       purchaseOrderNo: updatedProjectDoc.purchaseOrderNo,
@@ -767,7 +761,6 @@ exports.pendingApprovals = async (req, res) => {
       .populate({ path: 'createdBy', model: 'Employee', select: 'name email' })
       .sort({ createdAt: -1 })
       .lean();
-    projects.forEach(Project.fillAdhocCustomer); // ✅ NEW
 
     res.status(200).json({ success: true, count: projects.length, projects });
   } catch (error) {

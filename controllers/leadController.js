@@ -363,7 +363,8 @@ exports.getMyLeads = async (req, res) => {
     'TradeIndia', 'IndiaMart', 'Google', 'Tender', 'Exhibitions',
     'JustDial', 'Facebook', 'LinkedIn', 'Twitter', 'YouTube',
     'WhatsApp', 'Referral', 'Email Campaign', 'Cold Call',
-    'Website', 'Walk-In', 'Direct', 'Other'
+    'Website', 'Walk-In', 'Direct', 'Other',
+    'Dealer' // ✅ NEW
   ];
 
   try {
@@ -375,7 +376,7 @@ exports.getMyLeads = async (req, res) => {
     if (user.company && user.user !== 'company') {
       baseMatch.assignedTo = new Types.ObjectId(user._id);
     }
-    if (source && validSources.includes(source)) baseMatch.SOURCE = source;
+    if (source && validSources.includes(source)) baseMatch.SOURCE = source === 'Dealer' ? /^\s*dealer\s*$/i : source;
 
     // ✅ FY filter as a SEPARATE $and element — never overwritten
     const currentFYStart = getCurrentFYStartDate();
