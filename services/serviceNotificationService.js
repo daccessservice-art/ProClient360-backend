@@ -3,14 +3,14 @@
 //  When a ticket is assigned (Assign Service) to one or more service
 //  engineers, each engineer gets:
 //    1. a Notification in DB  → web bell + count
-//    2. an FCM push           → mobile app
+//    2. an FCM push           → mobile app (Android + iOS)
 //
 //  NON-BLOCKING: never throws, so it can never break service APIs.
 // ════════════════════════════════════════════════════════════════════
 const Notification = require('../models/notificationModel');
 const Employee = require('../models/employeeModel');
 const Ticket = require('../models/ticketModel');
-const { mobileApp } = require('../utils/firebase');
+const { sendMobilePush } = require('../utils/sendMobilePush');
 
 const TITLES = {
   service_assigned:   'New Service Assigned',
@@ -73,7 +73,7 @@ const sendOne = async ({ employeeId, fromUser, type, message, service, ticket })
 
     if (employee.fcmToken) {
       try {
-        await mobileApp.messaging().send({
+        await sendMobilePush({
           token: employee.fcmToken,
           notification: { title, body: message },
           data: {
@@ -98,7 +98,7 @@ const sendOne = async ({ employeeId, fromUser, type, message, service, ticket })
         });
         console.log(`📲 Service push sent to ${employee.name}`);
       } catch (pushErr) {
-        console.error('⚠️ Service FCM push failed (non-blocking):', pushErr.message);
+        console.error('⚠️ Service FCM push failed (non-blocking):', pushErr.code, pushErr.message);
         if (pushErr.code === 'messaging/registration-token-not-registered' ||
             pushErr.code === 'messaging/invalid-registration-token') {
           await Employee.updateOne({ _id: employee._id }, { $set: { fcmToken: null } });

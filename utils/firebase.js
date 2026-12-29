@@ -29,7 +29,23 @@ const mobileApp = admin.initializeApp({
     credential: admin.credential.cert(mobileAccount)
 }, 'mobile');
 
+// ─────────────────────────────────────────────
+// 3. iOS app project: procleintnew (push only)
+// ─────────────────────────────────────────────
+let iosApp = null;
+
+if (process.env.IOS_FIREBASE_PRIVATE_KEY) {
+    iosApp = admin.initializeApp({
+        credential: admin.credential.cert({
+            projectId: process.env.IOS_FIREBASE_PROJECT_ID,
+            clientEmail: process.env.IOS_FIREBASE_CLIENT_EMAIL,
+            privateKey: process.env.IOS_FIREBASE_PRIVATE_KEY.replace(/\\n/g, '\n')
+        })
+    }, 'ios');
+}
+
 console.log('Backend Firebase project:', serviceAccount.project_id);
 console.log('Mobile Firebase project:', mobileAccount.projectId);
+console.log('iOS Firebase project:', iosApp ? process.env.IOS_FIREBASE_PROJECT_ID : 'NOT SET');
 
-module.exports = { admin, bucket, mobileApp };
+module.exports = { admin, bucket, mobileApp, iosApp };

@@ -1,8 +1,7 @@
 const { Types } = require('mongoose');
 const Notification = require('../models/notificationModel');
 const { NOTIFICATION_TYPES } = require('../models/notificationModel');
-const {admin} = require('../utils/firebase');
-const {mobileApp} = require('../utils/firebase');
+const { sendMobilePush } = require('../utils/sendMobilePush');
 const Employee = require('../models/employeeModel');
 
 const LEAD_TYPES = ['lead_assigned', 'lead_reassigned', 'lead_transferred', 'survey_assigned', 'survey_submitted'];
@@ -131,7 +130,7 @@ exports.create= async(req, res, io)=>{
             };
 
             try {
-                await mobileApp.messaging().send(messagePayload);
+                await sendMobilePush(messagePayload);
                 console.log("FCM notification sent to:", employee.name);
             } catch (error) {
                 console.error('Error sending FCM notification:', error);
