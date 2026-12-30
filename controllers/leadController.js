@@ -86,6 +86,18 @@ const findLeadsByDuplicateKey = async (companyId, leads) => {
   return grouped;
 };
 
+// ✅ NEW: safe search — ignores extra spaces / tabs from copy-paste, capital letters and
+//    symbols like . , ( ) & -   Mobile: "+91-98765 43210" also finds "9876543210"
+const buildSearchRegex = (search) => {
+  const words = String(search || '').split(/[^\p{L}\p{M}\p{N}]+/u).filter(Boolean);
+  if (words.length === 0) return null;
+  const text   = new RegExp(words.join('\\W*'), 'i');
+  const digits = String(search).replace(/\D/g, '');
+  const isPhone = digits.length >= 4 && /^[\d\s+().-]+$/.test(String(search).trim());
+  const mobile = isPhone ? new RegExp(digits.slice(-10).split('').join('\\D*')) : text;
+  return { text, mobile };
+};
+
 exports.getLeads = async (req, res) => {
   const user = req.user;
   const page  = parseInt(req.query.page)  || 1;
@@ -364,7 +376,7 @@ exports.getMyLeads = async (req, res) => {
     'JustDial', 'Facebook', 'LinkedIn', 'Twitter', 'YouTube',
     'WhatsApp', 'Referral', 'Email Campaign', 'Cold Call',
     'Website', 'Walk-In', 'Direct', 'Other',
-    'Dealer' // ✅ NEW
+    'Dealer', 'Client Meet' // ✅ NEW
   ];
 
   try {
@@ -376,7 +388,7 @@ exports.getMyLeads = async (req, res) => {
     if (user.company && user.user !== 'company') {
       baseMatch.assignedTo = new Types.ObjectId(user._id);
     }
-    if (source && validSources.includes(source)) baseMatch.SOURCE = source === 'Dealer' ? /^\s*dealer\s*$/i : source;
+    if (source && validSources.includes(source)) baseMatch.SOURCE = ['Dealer', 'Client Meet'].includes(source) ? new RegExp(`^\\s*${source}\\s*$`, 'i') : source;
 
     // ✅ FY filter as a SEPARATE $and element — never overwritten
     const currentFYStart = getCurrentFYStartDate();
@@ -414,18 +426,18 @@ exports.getMyLeads = async (req, res) => {
       }
     }
 
-    if (search) {
-      const searchRegex = new RegExp(search, 'i');
+    const searchRegex = buildSearchRegex(search); // ✅ FIXED: pasted company name with spaces / symbols
+    if (searchRegex) {
       const matchingEmployees = await Employee.find(
-        { name: searchRegex }, '_id'
+        { name: searchRegex.text }, '_id'
       ).lean();
       const employeeIds = matchingEmployees.map(e => e._id);
 
       andConditions.push({
         $or: [
-          { SENDER_COMPANY: searchRegex },
-          { SENDER_MOBILE: searchRegex },
-          { SENDER_NAME: searchRegex },
+          { SENDER_COMPANY: searchRegex.text },
+          { SENDER_MOBILE: searchRegex.mobile },
+          { SENDER_NAME: searchRegex.text },
           ...(employeeIds.length > 0 ? [{ assignedTo: { $in: employeeIds } }] : []),
         ]
       });

@@ -3,6 +3,29 @@ const Vendor = require("../models/vendorModel");
 const VendorHistory = require("../models/vendorHistoryModel");
 const VendorLink = require("../models/vendorLinkModel");
 
+// Vendor types shown as cards on the Vendor Master page (same list as vendorModel enum)
+const VENDOR_TYPES = [
+  "Import", "B2B Material", "Labour Contractor", "Turnkey Contractor",
+  "Logistics", "Service", "Freelancer", "Other",
+];
+
+// Finds the matching card for a saved type. Ignores extra spaces / upper-lower case.
+// Empty or unknown types go to "Other".
+const toCardType = (value) => {
+  const v = String(value || "").trim().toLowerCase();
+  return VENDOR_TYPES.find((t) => t.toLowerCase() === v) || "Other";
+};
+
+// Mongo filter that returns exactly the vendors counted in a card
+const buildTypeFilter = (type) => {
+  const cardType = toCardType(type);
+  if (cardType === "Other") {
+    const named = VENDOR_TYPES.filter((t) => t !== "Other").join("|");
+    return { $not: new RegExp(`^\\s*(${named})\\s*$`, "i") };
+  }
+  return new RegExp(`^\\s*${cardType}\\s*$`, "i");
+};
+
 exports.getVendor = async (req, res) => {
   try {
     const vendor = await Vendor.findById(req.params.id);
@@ -59,17 +82,17 @@ exports.showAll = async (req, res) => {
       company: user.company ? user.company : user._id,
     };
 
-    // ✅ NEW: filter by vendor type (card click)
+    // ✅ filter by vendor type (card click)
     if (isValidParam(type)) {
-      query.typeOfVendor = String(type).trim();
+      query.typeOfVendor = buildTypeFilter(type);
     }
 
-    // ✅ NEW: link-registered filter done on server (pagination stays correct)
+    // ✅ link-registered filter done on server (pagination stays correct)
     if (link === "true") {
       query.registeredFromLink = true;
     }
 
-    // ✅ FIXED: search (incl. Vendor Products / Services), regex-safe
+    // ✅ search (incl. Vendor Products / Services), regex-safe
     if (isValidParam(q)) {
       const escaped = String(q).trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       const searchRegex = new RegExp(escaped, "i");
@@ -101,7 +124,7 @@ exports.showAll = async (req, res) => {
 
     const totalPages = Math.ceil(totalVendors / limit);
 
-    // ✅ FIXED: always 200 (empty list instead of 404) so the grid clears properly
+    // ✅ always 200 (empty list instead of 404) so the grid clears properly
     res.status(200).json({
       success: true,
       vendors,
@@ -122,7 +145,7 @@ exports.showAll = async (req, res) => {
   }
 };
 
-// ✅ NEW: Aggregate vendor counts by typeOfVendor across ALL vendors
+// ✅ Aggregate vendor counts by typeOfVendor across ALL vendors
 // belonging to the company (not just the current paginated page).
 // This powers the summary cards on the Vendor Master page.
 exports.getVendorTypeCounts = async (req, res) => {
@@ -135,12 +158,16 @@ exports.getVendorTypeCounts = async (req, res) => {
       { $group: { _id: "$typeOfVendor", count: { $sum: 1 } } }
     ]);
 
+    // Every card starts at 0, and every vendor is counted in exactly one card,
+    // so the cards always add up to the total
     const countByType = {};
-    counts.forEach((c) => {
-      countByType[c._id] = c.count;
-    });
+    VENDOR_TYPES.forEach((t) => { countByType[t] = 0; });
 
-    const totalVendors = await Vendor.countDocuments({ company: companyId });
+    let totalVendors = 0;
+    counts.forEach((c) => {
+      countByType[toCardType(c._id)] += c.count;
+      totalVendors += c.count;
+    });
 
     res.status(200).json({
       success: true,
@@ -366,7 +393,7 @@ exports.getVendorLink = async (req, res) => {
   try {
     const { linkId } = req.params;
 
-    // ✅ CHANGED: populate the company so we can send back its name/logo
+    // ✅ populate the company so we can send back its name/logo
     // for the public vendor registration page (company-wise logo fix)
     const vendorLink = await VendorLink.findOne({ linkId }).populate('company', 'name logo');
 
@@ -381,7 +408,7 @@ exports.getVendorLink = async (req, res) => {
     res.status(200).json({
       success: true,
       linkId,
-      // ✅ NEW: company info so the frontend can show the correct logo per company
+      // ✅ company info so the frontend can show the correct logo per company
       company: {
         name: vendorLink.company?.name || '',
         logo: vendorLink.company?.logo || null
