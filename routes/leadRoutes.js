@@ -175,6 +175,41 @@ router.get('/survey-file/:id/:fileType', isLoggedIn, async (req, res) => {
   }
 });
 
+// ✅ NEW — Call history of one lead with "Attempted By" user name
+router.get('/call-history/:id', isLoggedIn, async (req, res) => {
+  try {
+    const user = req.user;
+    const { id } = req.params;
+    if (!Types.ObjectId.isValid(id))
+      return res.status(400).json({ success: false, error: 'Invalid lead ID.' });
+
+    const companyId = user.company || user._id;
+    const lead = await Lead.findOne({ _id: id, company: companyId }).select('callHistory').lean();
+    if (!lead) return res.status(404).json({ success: false, error: 'Lead not found.' });
+
+    const callHistory = lead.callHistory || [];
+    const Employee = require('../models/employeeModel');
+    const Company  = require('../models/companyModel');
+    const ids = callHistory.map(c => c.attemptedBy).filter(Boolean);
+    const [employees, company] = await Promise.all([
+      Employee.find({ _id: { $in: ids } }).select('name').lean(),
+      Company.findById(companyId).select('name').lean(), // call done from company login
+    ]);
+    const names = {};
+    [company, ...employees].filter(Boolean).forEach(u => { names[String(u._id)] = u.name; });
+
+    res.status(200).json({
+      success: true,
+      callHistory: callHistory.map(c => ({
+        ...c,
+        attemptedBy: c.attemptedBy ? { _id: c.attemptedBy, name: names[String(c.attemptedBy)] || '' } : null,
+      })),
+    });
+  } catch (e) {
+    res.status(500).json({ success: false, error: e.message });
+  }
+});
+
 router.get('/employee-leads/:employeeId', permissionMiddleware(['viewLead']), salesManagerController.getManagerTeamLeads);
 
 // ── POST named routes ─────────────────────────────────────────────────
