@@ -82,17 +82,17 @@ exports.showAll = async (req, res) => {
       company: user.company ? user.company : user._id,
     };
 
-    // ✅ filter by vendor type (card click)
+    // ✅ NEW: filter by vendor type (card click)
     if (isValidParam(type)) {
       query.typeOfVendor = buildTypeFilter(type);
     }
 
-    // ✅ link-registered filter done on server (pagination stays correct)
+    // ✅ NEW: link-registered filter done on server (pagination stays correct)
     if (link === "true") {
       query.registeredFromLink = true;
     }
 
-    // ✅ search (incl. Vendor Products / Services), regex-safe
+    // ✅ FIXED: search (incl. Vendor Products / Services), regex-safe
     if (isValidParam(q)) {
       const escaped = String(q).trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       const searchRegex = new RegExp(escaped, "i");
@@ -107,6 +107,7 @@ exports.showAll = async (req, res) => {
         { materialCategory: { $regex: searchRegex } },
         { customMaterialCategory: { $regex: searchRegex } },
         { brandsWorkWith: { $regex: searchRegex } },
+        { brandName: { $regex: searchRegex } },
         { vendorProducts: { $regex: searchRegex } },
       ];
     }
@@ -124,7 +125,7 @@ exports.showAll = async (req, res) => {
 
     const totalPages = Math.ceil(totalVendors / limit);
 
-    // ✅ always 200 (empty list instead of 404) so the grid clears properly
+    // ✅ FIXED: always 200 (empty list instead of 404) so the grid clears properly
     res.status(200).json({
       success: true,
       vendors,
@@ -145,7 +146,7 @@ exports.showAll = async (req, res) => {
   }
 };
 
-// ✅ Aggregate vendor counts by typeOfVendor across ALL vendors
+// ✅ NEW: Aggregate vendor counts by typeOfVendor across ALL vendors
 // belonging to the company (not just the current paginated page).
 // This powers the summary cards on the Vendor Master page.
 exports.getVendorTypeCounts = async (req, res) => {
@@ -393,7 +394,7 @@ exports.getVendorLink = async (req, res) => {
   try {
     const { linkId } = req.params;
 
-    // ✅ populate the company so we can send back its name/logo
+    // ✅ CHANGED: populate the company so we can send back its name/logo
     // for the public vendor registration page (company-wise logo fix)
     const vendorLink = await VendorLink.findOne({ linkId }).populate('company', 'name logo');
 
@@ -408,7 +409,7 @@ exports.getVendorLink = async (req, res) => {
     res.status(200).json({
       success: true,
       linkId,
-      // ✅ company info so the frontend can show the correct logo per company
+      // ✅ NEW: company info so the frontend can show the correct logo per company
       company: {
         name: vendorLink.company?.name || '',
         logo: vendorLink.company?.logo || null

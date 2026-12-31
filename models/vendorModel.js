@@ -57,6 +57,13 @@ const vendorSchema = new mongoose.Schema({
       return this.typeOfVendor === 'B2B Material';
     },
   },
+  // Brand name entered on the public vendor registration form
+  brandName: {
+    type: String,
+    trim: true,
+    maxlength: [200, 'Brand name cannot exceed 200 characters'],
+    default: "",
+  },
   billingAddress: {
     add: {
       type: String,
