@@ -4,6 +4,8 @@ const Service       = require("../models/serviceModel");
 const ServiceAction = require("../models/serviceActionModel");
 const { sendFeedbackMail }            = require("../mailsService/sendFeedbackMail");
 const { sendServiceActionReportMail } = require("../mailsService/serviceActionReportMail");
+// ✅ NEW — engineer location + address at work submit
+const { resolveSubmitLocation, fillMissingAddress } = require("../services/submitLocationService");
 
 
 exports.showAll = async (req, res) => {
@@ -77,6 +79,7 @@ exports.create = async (req, res) => {
       stuckBy,
       suggestion,
       tentativeNextVisitDate,
+      location, // ✅ NEW (optional) { lat, lng, accuracy, address, capturedAt }
     } = req.body;
 
     // Populate ticket → client so email helper can read email + details
@@ -109,6 +112,10 @@ exports.create = async (req, res) => {
       tentativeNextVisitDate: tentativeNextVisitDate || null,
     };
 
+    // ✅ NEW — never blocks the submit; stays empty when no location is available
+    const submitLocation = await resolveSubmitLocation(location, req.user._id);
+    if (submitLocation) actionData.submitLocation = submitLocation;
+
     // ── Update service record ──
     if (status === "Completed") {
       existingService.completionDate      = endTime;
@@ -130,6 +137,9 @@ exports.create = async (req, res) => {
     await newServiceAction.save();
     await existingService.save({ validateBeforeSave: false });
 
+    // ✅ NEW — find address in background if the app did not send it
+    fillMissingAddress(newServiceAction._id, submitLocation);
+
     // ── Send report email to client (non-blocking) ──
     sendServiceActionReportMail(existingService, {
       status,
@@ -150,6 +160,7 @@ exports.create = async (req, res) => {
     res.status(200).json({
       success: true,
       message: "Work Submitted Successfully",
+      locationSaved: !!submitLocation, // ✅ NEW
     });
   } catch (error) {
     console.error("Error in creating service action:", error);

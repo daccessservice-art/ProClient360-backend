@@ -1,6 +1,15 @@
 const mongoose= require('mongoose');
 const Schema = mongoose.Schema;
 
+// ✅ NEW — where the engineer was when he submitted the work form
+const submitLocationSchema = new Schema({
+    lat: Number,
+    lng: Number,
+    accuracy: Number,          // metres
+    address: { type: String, default: "" },
+    capturedAt: Date,          // GPS time
+    source: { type: String, enum: ['form', 'tracking'] }, // form = sent by app form, tracking = last live point
+}, { _id: false });
 
 const serviceActionSchema = new Schema({
     service:{
@@ -45,7 +54,12 @@ tentativeNextVisitDate: {
             },
             message: 'endTime must be greater than startTime.'
         }
-    }
+    },
+    // ✅ NEW — hidden from old APIs (select: false), only the manager API reads it
+    submitLocation: {
+        type: submitLocationSchema,
+        select: false,
+    },
 });
 
 const ServiceAction = mongoose.model('ServiceAction', serviceActionSchema);

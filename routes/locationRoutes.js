@@ -22,6 +22,7 @@ router.get('/visit/active', permissionMiddleware(['viewMyService']), serviceVisi
 router.get('/live', permissionMiddleware(['viewService']), locationController.liveLocations);
 router.get('/engineers', permissionMiddleware(['viewService']), locationController.trackedEngineers);
 router.get('/history/:employeeId', permissionMiddleware(['viewService']), locationController.history);
+router.get('/submissions', permissionMiddleware(['viewService']), locationController.workSubmissions); // ✅ NEW — work submit location
 router.get('/visit/service/:serviceId', permissionMiddleware(['viewService']), serviceVisitController.serviceVisits); // ✅ NEW
 
 module.exports = router;

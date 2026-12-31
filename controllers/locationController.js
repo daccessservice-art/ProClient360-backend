@@ -2,6 +2,8 @@ const mongoose = require('mongoose');
 const EngineerLocation = require('../models/engineerLocationModel');
 const EngineerDuty = require('../models/engineerDutyModel');
 const Employee = require('../models/employeeModel');
+const Service = require('../models/serviceModel');             // ✅ NEW — work submit location
+const ServiceAction = require('../models/serviceActionModel'); // ✅ NEW — work submit location
 const { checkPointAgainstOpenVisit } = require('./serviceVisitController'); // ✅ NEW — 100 m site check
 
 // ---------- Helpers ----------
@@ -306,5 +308,81 @@ exports.trackedEngineers = async (req, res) => {
         res.status(200).json({ success: true, engineers });
     } catch (error) {
         res.status(500).json({ success: false, error: 'Error while getting engineers: ' + error.message });
+    }
+};
+
+// ✅ NEW
+// GET /api/location/submissions?serviceId=...                       all work submits of one service
+// GET /api/location/submissions?date=YYYY-MM-DD&employeeId=...      submits of one day (employeeId optional)
+// Where the engineer was when he submitted the work form
+exports.workSubmissions = async (req, res) => {
+    try {
+        const company = getCompanyId(req.user);
+        const { serviceId, employeeId } = req.query;
+        const { ObjectId } = mongoose.Types;
+        const query = {};
+
+        if (serviceId) {
+            if (!ObjectId.isValid(serviceId)) {
+                return res.status(400).json({ success: false, error: 'Invalid service id' });
+            }
+            const service = await Service.findOne({ _id: serviceId, company }).select('_id').lean();
+            if (!service) {
+                return res.status(404).json({ success: false, error: 'Service not found' });
+            }
+            query.service = service._id;
+        } else {
+            if (employeeId && !ObjectId.isValid(employeeId)) {
+                return res.status(400).json({ success: false, error: 'Invalid employee id' });
+            }
+            const todayIST = new Date(Date.now() + 5.5 * 60 * 60 * 1000).toISOString().slice(0, 10);
+            const date = req.query.date || todayIST;
+            const from = new Date(`${date}T00:00:00+05:30`);
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || isNaN(from.getTime())) {
+                return res.status(400).json({ success: false, error: 'Date must be YYYY-MM-DD' });
+            }
+
+            // only employees of this company
+            const employees = await Employee.find({ company, ...(employeeId && { _id: employeeId }) })
+                .select('_id').lean();
+            query.actionBy = { $in: employees.map((e) => e._id) };
+
+            // _id holds the submit time, so old records work too
+            const fromSec = from.getTime() / 1000;
+            query._id = {
+                $gte: ObjectId.createFromTime(fromSec),
+                $lt: ObjectId.createFromTime(fromSec + 24 * 60 * 60),
+            };
+        }
+
+        const actions = await ServiceAction.find(query)
+            .select('+submitLocation')
+            .sort({ _id: -1 })
+            .populate('actionBy', 'name')
+            .populate({
+                path: 'service',
+                select: 'ticket',
+                populate: {
+                    path: 'ticket',
+                    select: 'product client',
+                    populate: { path: 'client', select: 'custName' },
+                },
+            })
+            .lean();
+
+        const submissions = actions.map((a) => ({
+            _id: a._id,
+            submittedAt: a._id.getTimestamp(),
+            engineerName: a.actionBy?.name || '',
+            status: a.actionStatus,
+            action: a.action || '',
+            customerName: a.service?.ticket?.client?.custName || '',
+            product: a.service?.ticket?.product || '',
+            location: a.submitLocation || null,
+        }));
+
+        res.status(200).json({ success: true, submissions });
+    } catch (error) {
+        res.status(500).json({ success: false, error: 'Error while getting work submissions: ' + error.message });
     }
 };
